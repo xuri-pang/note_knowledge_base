@@ -1,0 +1,32 @@
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# ---------- 虚拟环境 ----------
+venv/
+venv1/
+.venv/
+env/
+
+# ---------- IDE ----------
+.idea/
+.vscode/
+*.iml
+
+# ---------- 环境变量与密钥 ----------
+.env
+.env.local
+
+# ---------- 运行时产物（本地数据，不入库） ----------
+chroma_db/
+data/
+upload_tmp/
+note_catalog.md
+
+# ---------- 系统 ----------
+.DS_Store
+Thumbs.db
