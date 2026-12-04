@@ -1,0 +1,28 @@
+# Python 3.13.9
+# 版本按本地实际运行环境锁定，保证可复现
+
+# 前端
+streamlit==1.66.1
+
+# 编排与检索
+langchain==1.5.2
+langchain-core==1.8.5
+langchain-community==0.4.2
+langchain-chroma==1.2.0
+langchain-text-splitters==1.2.0
+langchain-classic==1.1.0
+langgraph==1.2.24
+
+# 向量库
+chromadb==1.5.9
+
+# 模型服务（通义千问 / 向量 / 重排）
+dashscope==2.1.2
+
+# 文档解析与可靠性
+pypdf==7.2.0
+tenacity==9.2.1
+
+# 配置管理
+python-dotenv==1.2.4
+pydantic-settings==2.16.3
