@@ -5,12 +5,12 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 from langchain_core.output_parsers import StrOutputParser
 from langchain_community.chat_models.tongyi import ChatTongyi
-from vector_service import VectorStoreService
-from config import CATALOG_FILE, CHAT_MODEL, DASHSCOPE_API_KEY
+from core.vector_service import get_vector_store
+from core.config import CATALOG_FILE, CHAT_MODEL, DASHSCOPE_API_KEY
 
 # 显式传入 api_key，不依赖进程里的 DASHSCOPE_API_KEY 环境变量
 llm = ChatTongyi(model=CHAT_MODEL, api_key=DASHSCOPE_API_KEY)
-vs = VectorStoreService()
+vs = get_vector_store()
 
 # ========== 链路1：上传时：自动分类、打标签、提取目录 ==========
 catalog_extract_prompt = ChatPromptTemplate.from_messages([

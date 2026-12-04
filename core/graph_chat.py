@@ -2,7 +2,7 @@ from langgraph.graph import StateGraph, START, END
 from typing import TypedDict, Annotated, Sequence
 import operator
 from langchain_core.messages import BaseMessage
-from chains import build_qa_chain
+from core.chains import build_qa_chain
 
 class ChatState(TypedDict):
     messages: Annotated[Sequence[BaseMessage], operator.add]

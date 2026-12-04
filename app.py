@@ -1,16 +1,28 @@
-import os
+"""Streamlit 入口：上传入库 / 带筛选检索 / RAG 问答 三个页签。
+
+Streamlit 每次交互都会重跑整个脚本，因此把「向量库连接」和「LangGraph 编译结果」
+放进 st.cache_resource，保证整个进程只构建一次。
+"""
 from datetime import datetime
+
 import streamlit as st
-from pathlib import Path
-from vector_service import VectorStoreService
-from document_loader import load_document
-from chains import catalog_chain, append_to_global_catalog, build_search_chain
-from graph_chat import build_chat_graph
-from config import UPLOAD_TMP, CHAT_MODEL
+
+from core.chains import catalog_chain, append_to_global_catalog, build_search_chain
+from core.config import CHAT_MODEL, UPLOAD_TMP
+from core.document_loader import load_document
+from core.graph_chat import build_chat_graph
+from core.vector_service import get_vector_store
 
 st.set_page_config(page_title="笔记私有知识库", layout="wide")
-vs = VectorStoreService()
-chat_graph = build_chat_graph()
+
+
+@st.cache_resource(show_spinner=False)
+def load_resources():
+    """返回 (向量库服务, 已编译的问答图)，进程内复用。"""
+    return get_vector_store(), build_chat_graph()
+
+
+vs, chat_graph = load_resources()
 
 tab_upload, tab_search, tab_qa = st.tabs(["📁上传笔记", "🔍笔记检索（带筛选+AI补漏）", "💬知识库问答（LangGraph）"])
 
@@ -24,7 +36,7 @@ with tab_upload:
             st.warning(f"文件【{file_name}】已经入库，跳过，防止重复！")
         else:
             if st.button("解析、分类、入库"):
-                save_path = os.path.join(UPLOAD_TMP, file_name)
+                save_path = UPLOAD_TMP / file_name
                 with open(save_path, "wb") as f:
                     f.write(uploaded_file.getbuffer())
                 with st.spinner("AI提取分类、标签、目录..."):
@@ -40,7 +52,7 @@ with tab_upload:
                             # 原文来源（人写的）
                             "source_type": "original",
                             "origin_file": file_name,
-                            "origin_path": save_path,
+                            "origin_path": str(save_path),
                             "ingest_time": ingest_time,
                             # AI 生成（模型抽取，字段统一 ai_ 前缀）
                             "ai_model": CHAT_MODEL,
@@ -111,6 +123,3 @@ with tab_qa:
     if st.button("清空对话历史"):
         st.session_state.msg_history = []
         st.rerun()
-
-if __name__ == "__main__":
-    pass

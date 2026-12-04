@@ -1,7 +1,7 @@
 from langchain_chroma import Chroma
 from langchain_community.embeddings import DashScopeEmbeddings
 from langchain_core.documents import Document
-from config import *
+from core.config import DASHSCOPE_API_KEY, EMBED_MODEL, PERSIST_DIR
 
 # metadata 字段约定（三层标注第一层）：
 #   原文相关：source_type=original / origin_file / origin_path / ingest_time
@@ -11,7 +11,7 @@ class VectorStoreService:
     def __init__(self):
         self.embedding = DashScopeEmbeddings(model=EMBED_MODEL, dashscope_api_key=DASHSCOPE_API_KEY)
         self.vectorstore = Chroma(
-            persist_directory=PERSIST_DIR,
+            persist_directory=str(PERSIST_DIR),
             embedding_function=self.embedding,
             collection_name="note_kb"
         )
@@ -70,3 +70,16 @@ class VectorStoreService:
             })
             item["chunks"] += 1
         return summary
+
+
+# ---------- 进程内单例 ----------
+# 构造 VectorStoreService 会建立 embedding 客户端与 Chroma 连接，
+# 上层（Streamlit 每次交互都会重跑脚本）通过本函数复用同一实例。
+_default_instance: "VectorStoreService | None" = None
+
+
+def get_vector_store() -> "VectorStoreService":
+    global _default_instance
+    if _default_instance is None:
+        _default_instance = VectorStoreService()
+    return _default_instance
