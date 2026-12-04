@@ -85,7 +85,7 @@ with tab_upload:
                 }
                 for f, v in summary.items()
             ]
-            st.dataframe(rows, use_container_width=True)
+            st.dataframe(rows, width="stretch")
 
 # 检索（支持分类筛选）
 with tab_search:
