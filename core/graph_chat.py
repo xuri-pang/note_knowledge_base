@@ -26,6 +26,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from core.chains import condense_chain, format_qa_docs, llm, qa_prompt
+from core import config
 from core.config import RETRIEVAL_THRESHOLD, RETRIEVE_K
 from core.vector_service import get_vector_store
 
@@ -43,6 +44,7 @@ class ChatState(TypedDict, total=False):
     query: str             # 实际用于检索的查询（可能被改写）
     hits: list             # [(Document, distance), ...]
     best_distance: float   # 本轮最相似片段的距离
+    vec_best_distance: float  # 混合检索时向量路全局 top1 距离（grade 阈值用，与 RRF 排序解耦）
     relevant: bool         # 评分结论
     retry: int             # 已重试次数
     answer: str
@@ -91,17 +93,48 @@ def rewrite_node(state: ChatState) -> dict:
 
 
 def retrieve_node(state: ChatState) -> dict:
-    """向量召回。距离越小越相关（当前 Chroma 是 l2 平方距离，单位向量下 d = 2 - 2cos）。"""
-    hits = get_vector_store().search_with_score(state.get("query") or state["question"], k=RETRIEVE_K)
-    return {"hits": hits}
+    """召回 top-k。
+
+    默认纯向量余弦距离（cosine 空间下距离 = 1 - cos，越小越相关）；
+    开启 USE_HYBRID 后走 BM25+向量 RRF 融合：hits 顺序为 RRF 降序（决定喂给
+    生成节点的块顺序），第二项保留向量余弦距离（仅 BM25 召回的块为 None）供 grade 判定。
+    """
+    query = state.get("query") or state["question"]
+    if config.USE_HYBRID:
+        from core.hybrid_retriever import get_hybrid_retriever
+
+        hits, vec_best = get_hybrid_retriever().search_chat(
+            query,
+            k=RETRIEVE_K,
+            vector_top_n=config.HYBRID_VECTOR_N,
+            bm25_top_n=config.HYBRID_BM25_N,
+            rrf_k=config.HYBRID_RRF_K,
+            vec_weight=config.HYBRID_VEC_WEIGHT,
+            bm25_weight=config.HYBRID_BM25_WEIGHT,
+        )
+        # vec_best 为向量路全局 top1 距离，grade 用它判阈值，避免 RRF 重排后 top-k 内 min 漂移
+        return {"hits": hits, "vec_best_distance": vec_best}
+    hits = get_vector_store().search_with_score(query, k=RETRIEVE_K)
+    return {"hits": hits, "vec_best_distance": None}
 
 
 def grade_node(state: ChatState) -> dict:
-    """评分：目前用距离阈值，将来换成 gte-rerank-v2 打分只需要改这一个函数。"""
+    """评分：目前用向量余弦距离阈值，将来换成 gte-rerank-v2 打分只需要改这一个函数。
+
+    混合检索下 hits 第二项可能为 None（仅 BM25 召回、无向量距离的块），
+    这里只对有向量距离的块取最小值；若一个向量距离都没有则判不相关。
+    """
     hits = state.get("hits") or []
-    if not hits:
-        return {"best_distance": 9.9, "relevant": False}
-    best = min(score for _, score in hits)
+    # 混合检索优先用向量路全局 top1 距离（RRF 重排后的 top-k 内 min 会漂移）；
+    # 纯向量路径没有该字段，退化为从 hits 距离取 min（二者等价）。
+    vec_best = state.get("vec_best_distance")
+    if vec_best is not None:
+        best = float(vec_best)
+    else:
+        distances = [float(score) for _, score in hits if score is not None]
+        if not distances:
+            return {"best_distance": 9.9, "relevant": False}
+        best = min(distances)
     return {"best_distance": float(best), "relevant": best <= RETRIEVAL_THRESHOLD}
 
 

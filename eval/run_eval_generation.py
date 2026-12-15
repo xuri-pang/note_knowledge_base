@@ -42,6 +42,7 @@ from langchain_core.messages import HumanMessage  # noqa: E402
 
 from core.graph_chat import build_chat_graph  # noqa: E402
 from core.chains import llm, parse_json_output  # noqa: E402
+from core import config  # noqa: E402
 
 QUESTIONS_FILE = EVAL_DIR / "questions.jsonl"
 RESULTS_DIR = EVAL_DIR / "results"
@@ -303,9 +304,11 @@ def write_json(result: dict, ts: str) -> Path:
 def append_markdown(result: dict, ts: str, tag: str, judge_mode: str):
     m = result["metrics"]
     r, f, c, j = m["retrieval"], m["refusal"], m["citation"], m["judge"]
+    hybrid = bool(result.get("run_meta", {}).get("hybrid"))
+    mode_tag = "　混合BM25+RRF" if hybrid else "　纯向量"
     lines = [
         "",
-        f"## {ts}　生成侧评估　{tag}（评判：{judge_mode}）",
+        f"## {ts}　生成侧评估　{tag}{mode_tag}（评判：{judge_mode}）",
         "",
         f"- 题数：{m['total']}（含 expect {r['n_with_expect']}）",
         f"- 检索：Hit@1 {_pct(r['hit@1'])}、Hit@3 {_pct(r['hit@3'])}、"
@@ -353,6 +356,7 @@ def main():
     parser.add_argument("--delay", type=float, default=0.3, help="每题间隔秒数，防限流")
     parser.add_argument("--tag", type=str, default="", help="本次标记，写进报告标题")
     parser.add_argument("--no-report", action="store_true", help="只打印，不写 JSON / Markdown")
+    parser.add_argument("--hybrid", action="store_true", help="启用 BM25+向量 RRF 混合检索（默认纯向量）")
     args = parser.parse_args()
 
     questions_path = Path(args.questions)
@@ -363,7 +367,11 @@ def main():
         items = items[: args.limit]
 
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-    print(f"题库：{questions_path.name}，共 {len(items)} 题；评判模式：{args.judge}")
+    if args.hybrid:
+        # 运行时打开混合检索开关（graph_chat.retrieve_node 每次调用读取 config.USE_HYBRID）
+        config.USE_HYBRID = True
+    print(f"题库：{questions_path.name}，共 {len(items)} 题；评判模式：{args.judge}；"
+          f"检索：{'混合BM25+RRF' if args.hybrid else '纯向量'}")
     print("正在构建 LangGraph 问答图（首次会初始化向量库与模型）...")
     graph = build_chat_graph()
 
@@ -388,6 +396,7 @@ def main():
             "questions_file": str(questions_path),
             "judge_mode": args.judge,
             "tag": args.tag,
+            "hybrid": args.hybrid,
             "total_requested": len(items),
             "total_succeeded": len(ok_rows),
         },

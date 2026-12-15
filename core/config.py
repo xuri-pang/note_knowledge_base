@@ -42,6 +42,16 @@ UPLOAD_TMP = BASE_DIR / "upload_tmp"
 RETRIEVE_K = int(os.getenv("RETRIEVE_K", "4"))
 RETRIEVAL_THRESHOLD = float(os.getenv("RETRIEVAL_THRESHOLD", "0.6"))
 
+# 混合检索（BM25 关键词路 + 向量语义路，RRF 融合）开关。
+# 默认关闭，保持纯向量基线与线上行为；评测/演示时设 USE_HYBRID=1 或在评测脚本加 --hybrid。
+# 注意：RRF 只决定喂给生成节点的块顺序；grade 拒答阈值仍使用向量余弦距离，二者解耦。
+USE_HYBRID = os.getenv("USE_HYBRID", "0").strip() in ("1", "true", "True", "yes")
+HYBRID_RRF_K = int(os.getenv("HYBRID_RRF_K", "60"))
+HYBRID_VECTOR_N = int(os.getenv("HYBRID_VECTOR_N", "20"))
+HYBRID_BM25_N = int(os.getenv("HYBRID_BM25_N", "20"))
+HYBRID_VEC_WEIGHT = float(os.getenv("HYBRID_VEC_WEIGHT", "1.0"))
+HYBRID_BM25_WEIGHT = float(os.getenv("HYBRID_BM25_WEIGHT", "1.0"))
+
 # 入库分类收敛：AI 抽取分类时优先从以下规范分类中选择（与库内现有分类保持一致）。
 # 若确实无法归入，模型可输出简短新分类，代码会记录 warning 但不阻断上传。
 ALLOWED_CATEGORIES = [

@@ -16,16 +16,21 @@
   第一名挤下去，可提高 vec_weight（向量主导头部）、降低 bm25_weight
   （BM25 主要负责补召回），用同一评测集 A/B 调参。
 
+两种调用方式：
+- `search()`：给离线检索评测脚本用，返回 `[(Document, rrf_score), ...]`，
+  rrf_score 越大越相关（评测只取 Document.metadata）。
+- `search_chat()`：给 LangGraph 主链 retrieve_node 用，返回
+  `[(Document, vec_distance|None), ...]`，顺序是 RRF 融合降序；第二项保留
+  该块在向量路的余弦距离（仅 BM25 召回的块为 None），供 grade_node 做
+  阈值判定。RRF 排序与向量距离解耦：排序用 RRF，拒答阈值仍用向量距离。
+
 设计与边界：
 - 进程内单例；BM25 索引在首次使用时从 Chroma 全量 chunk 构建（库很小，
   186 块级别，毫秒级）。笔记增删后需调用 `rebuild()` 重建索引。
 - 向量路复用 `VectorStoreService.search_with_score`（含分类/标签过滤）；
   BM25 路在本地对全量 chunk 打分后按同样的 metadata 条件过滤。
 - 两路用 chunk 文本的 md5 作为对齐 key（LangChain 的 Document.metadata
-  不保证带 Chroma 内部 id），融合后返回 `[(Document, rrf_score), ...]`，
-  rrf_score 越大越相关。评测层只取 Document.metadata，与纯向量路径兼容。
-- 本模块只负责「召回与融合」；主问答链的相关性阈值判定（grade 节点）
-  仍使用向量余弦距离，混合检索接入主链时再在检索结果里保留向量距离。
+  不保证带 Chroma 内部 id）。
 """
 from __future__ import annotations
 
@@ -122,8 +127,8 @@ class HybridRetriever:
             return False
         return True
 
-    # ---------------------------------------------------------------- 检索
-    def search(
+    # ---------------------------------------------------------------- 融合核心
+    def _retrieve_candidates(
         self,
         query: str,
         k: int = 4,
@@ -134,17 +139,10 @@ class HybridRetriever:
         bm25_weight: float = 1.0,
         category: str | None = None,
         tags: str | None = None,
-    ) -> list[tuple[Document, float]]:
-        """混合检索，返回按 RRF 分数降序的 [(Document, rrf_score), ...]，取前 k 条。
+    ) -> list[dict]:
+        """双路召回 + RRF 融合，返回按融合分降序、截断到 k 的候选 dict 列表。
 
-        参数：
-            k: 最终返回条数。
-            vector_top_n: 向量路召回候选数（先多召回再融合，避免漏掉排名靠后的相关块）。
-            bm25_top_n: BM25 路召回候选数。
-            rrf_k: RRF 常数，经典值 60；越大则排名差异越平缓。
-            vec_weight / bm25_weight: 两路在 RRF 中的权重，默认等权 1.0；
-                提高 vec_weight 可让语义向量路主导头部排名。
-            category/tags: 可选 metadata 过滤，两路同时生效。
+        每个候选含：doc(Document)、vec_rank、bm25_rank、vec_dist(向量余弦距离或 None)、rrf。
         """
         query = (query or "").strip()
         if not query or not self.docs:
@@ -174,6 +172,11 @@ class HybridRetriever:
             cand["vec_dist"] = float(dist)
             cand["rrf"] += vec_weight / (rrf_k + rank)
 
+        # 向量路全局最相似距离（= 向量 top1 距离），供 grade 阈值判定。
+        # RRF 重排后的最终 top-k 不一定包含向量 top1，不能用 top-k 内 min 替代，
+        # 否则 RRF 选入 BM25 强匹配但向量距离稍大的块时会让阈值判定漂移（误拒答）。
+        vec_best = min((float(dist) for _, dist in vec_hits), default=None)
+
         # 2) BM25 关键词路（本地打分，按 metadata 过滤后取 top_n）
         if self.bm25 is not None:
             q_tokens = tokenize(query)
@@ -202,7 +205,56 @@ class HybridRetriever:
 
         # 3) RRF 融合排序
         ranked = sorted(candidates.values(), key=lambda c: c["rrf"], reverse=True)
-        return [(c["doc"], c["rrf"]) for c in ranked[:k]]
+        return ranked[:k], vec_best
+
+    # ---------------------------------------------------------------- 对外 API
+    def search(
+        self,
+        query: str,
+        k: int = 4,
+        vector_top_n: int = 20,
+        bm25_top_n: int = 20,
+        rrf_k: int | None = None,
+        vec_weight: float = 1.0,
+        bm25_weight: float = 1.0,
+        category: str | None = None,
+        tags: str | None = None,
+    ) -> list[tuple[Document, float]]:
+        """离线评测用：返回 [(Document, rrf_score), ...]，rrf_score 越大越相关。"""
+        ranked, _ = self._retrieve_candidates(
+            query, k=k, vector_top_n=vector_top_n, bm25_top_n=bm25_top_n,
+            rrf_k=rrf_k, vec_weight=vec_weight, bm25_weight=bm25_weight,
+            category=category, tags=tags,
+        )
+        return [(c["doc"], c["rrf"]) for c in ranked]
+
+    def search_chat(
+        self,
+        query: str,
+        k: int = 4,
+        vector_top_n: int = 20,
+        bm25_top_n: int = 20,
+        rrf_k: int | None = None,
+        vec_weight: float = 1.0,
+        bm25_weight: float = 1.0,
+        category: str | None = None,
+        tags: str | None = None,
+    ) -> tuple[list[tuple[Document, float | None]], float | None]:
+        """主链 retrieve_node 用：返回 (hits, vec_best)。
+
+        - hits：[(Document, 向量余弦距离|None), ...]，顺序为 RRF 融合降序
+          （决定喂给生成节点的块顺序）；第二项保留向量路余弦距离，仅 BM25
+          召回的块为 None。
+        - vec_best：向量路全局 top1 余弦距离（与纯向量 grade 口径一致），
+          供 grade_node 做阈值判定；向量路失败时为 None。
+        """
+        ranked, vec_best = self._retrieve_candidates(
+            query, k=k, vector_top_n=vector_top_n, bm25_top_n=bm25_top_n,
+            rrf_k=rrf_k, vec_weight=vec_weight, bm25_weight=bm25_weight,
+            category=category, tags=tags,
+        )
+        hits = [(c["doc"], c["vec_dist"]) for c in ranked]
+        return hits, vec_best
 
 
 # ---------- 进程内单例 ----------
