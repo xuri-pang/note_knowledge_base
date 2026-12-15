@@ -26,6 +26,7 @@ chroma_db/
 data/
 upload_tmp/
 note_catalog.md
+logs/
 
 # ---------- 系统 ----------
 .DS_Store

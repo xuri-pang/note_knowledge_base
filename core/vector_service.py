@@ -13,25 +13,60 @@ class VectorStoreService:
         self.vectorstore = Chroma(
             persist_directory=str(PERSIST_DIR),
             embedding_function=self.embedding,
-            collection_name="note_kb"
+            collection_name="note_kb",
+            # 用余弦距离：距离 = 1 - cos，取值 0~2，含义直观且与向量长度无关
+            collection_metadata={"hnsw:space": "cosine"},
         )
 
-    def is_file_exist(self, file_name: str) -> bool:
-        """根据原始文件名判断是否已入库，实现去重"""
+    def _query_by_file(self, file_name: str) -> dict | None:
+        """按文件名查库，兼容 origin_file / file_name 两种历史字段，查不到返回 None"""
         for field in ("origin_file", "file_name"):
             res = self.vectorstore.get(where={field: file_name})
-            if len(res["ids"]) > 0:
-                return True
-        return False
+            if res["ids"]:
+                return res
+        return None
+
+    def is_file_exist(self, file_name: str) -> bool:
+        """判断这个文件名是否已经入过库"""
+        return self._query_by_file(file_name) is not None
+
+    def get_file_hash(self, file_name: str) -> str | None:
+        """取库里这篇笔记的内容指纹（md5）。
+
+        没有指纹说明是旧版本数据（改造前入库的），返回 None，
+        上层会退化成「按文件名判重」。
+        """
+        res = self._query_by_file(file_name)
+        if not res:
+            return None
+        for meta in res["metadatas"]:
+            if meta and meta.get("content_md5"):
+                return meta["content_md5"]
+        return None
+
+    def get_file_chunks(self, file_name: str) -> list[dict]:
+        """取某篇笔记切出来的全部片段，按原文顺序返回，供界面上「查看切分效果」"""
+        res = self._query_by_file(file_name)
+        if not res:
+            return []
+        rows = [
+            {"content": doc, "metadata": meta or {}}
+            for doc, meta in zip(res["documents"], res["metadatas"])
+        ]
+        rows.sort(key=lambda r: r["metadata"].get("chunk_index", 0))
+        return rows
 
     def add_documents(self, docs: list[Document]):
         # 新版 langchain-chroma 自动持久化，无需手动 persist()
         self.vectorstore.add_documents(docs)
 
-    def delete_by_file(self, file_name: str):
-        """删除某个原始文件对应的全部 chunk"""
+    def delete_by_file(self, file_name: str) -> int:
+        """删除某个原始文件对应的全部 chunk，返回删掉的条数"""
+        res = self._query_by_file(file_name)
+        removed = len(res["ids"]) if res else 0
         for field in ("origin_file", "file_name"):
             self.vectorstore.delete(where={field: file_name})
+        return removed
 
     def get_retriever(self, category: str = None, tags: str = None, k: int = 4):
         """支持分类、标签筛选的检索器（筛选字段为 AI 标注字段）"""
@@ -43,6 +78,20 @@ class VectorStoreService:
         if filter_dict:
             return self.vectorstore.as_retriever(search_kwargs={"k": k, "filter": filter_dict})
         return self.vectorstore.as_retriever(search_kwargs={"k": k})
+
+    def search_with_score(self, query: str, k: int = 4, category: str = None, tags: str = None):
+        """直接检索并返回 [(Document, 距离)]，距离越小越相关。
+
+        用于检索页直接展示结果，不经过大模型，避免模型把推理过程写给用户看。
+        """
+        filter_dict = {}
+        if category and category.strip():
+            filter_dict["ai_category"] = category.strip()
+        if tags and tags.strip():
+            filter_dict["ai_tags"] = {"$contains": tags.strip()}
+        return self.vectorstore.similarity_search_with_score(
+            query, k=k, filter=filter_dict or None
+        )
 
     def get_all_categories(self):
         """获取全部 AI 标注分类，给前端下拉框使用"""

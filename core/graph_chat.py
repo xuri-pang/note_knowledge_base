@@ -1,27 +1,212 @@
-from langgraph.graph import StateGraph, START, END
-from typing import TypedDict, Annotated, Sequence
+"""LangGraph 多节点 RAG 图：改写 → 检索 → 评分 →（生成 | 重试 | 拒答）。
+
+为什么这里必须用「图」而不是一条 LCEL 链：
+
+1. 有回边：评分不达标时放宽查询、退回检索再试一次。LCEL 是 DAG，物理上写不出回边。
+2. 有分支：达标才生成；两轮都不达标直接拒答，不让模型拿不相关的片段硬编答案。
+3. 有状态：会话消息交给 checkpointer 按 thread_id 持久化，多轮追问不用手工拼历史字符串。
+
+节点分工（每个节点都是「state -> 局部更新」的纯函数，可单独测试）：
+    rewrite   有问题历史才改写，把「它怎么办」补全成能独立检索的问句
+    retrieve  向量召回 top-k，同时记录距离
+    grade     计算最相似片段的距离，判断是否达标（将来可换成 gte-rerank 打分）
+    retry     放宽查询（直接用原问题），重试计数 +1
+    generate  拼上下文 + 生成答案，汇总来源文件
+    refuse    两次都不达标，明确告知「笔记里没有」，不给幻觉答案
+"""
+from __future__ import annotations
+
 import operator
-from langchain_core.messages import BaseMessage
-from core.chains import build_qa_chain
+import sys
+from typing import Annotated, Literal, TypedDict
 
-class ChatState(TypedDict):
-    messages: Annotated[Sequence[BaseMessage], operator.add]
-    question: str
-    history_text: str
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.output_parsers import StrOutputParser
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+
+from core.chains import condense_chain, format_qa_docs, llm, qa_prompt
+from core.config import RETRIEVAL_THRESHOLD, RETRIEVE_K
+from core.vector_service import get_vector_store
+
+MAX_RETRY = 1  # 最多放宽重试几次，防止死循环
+
+
+# ---------------------------------------------------------------- State
+class ChatState(TypedDict, total=False):
+    """整张图共享的一份数据。节点返回 dict，框架按 key 合并进来。"""
+
+    # 会话消息：operator.add 是 reducer，多个节点都往里塞时是「追加」而不是「覆盖」
+    messages: Annotated[list[BaseMessage], operator.add]
+    question: str          # 本轮原始问题
+    history_text: str      # 兼容旧调用方传入的历史字符串（可空）
+    query: str             # 实际用于检索的查询（可能被改写）
+    hits: list             # [(Document, distance), ...]
+    best_distance: float   # 本轮最相似片段的距离
+    relevant: bool         # 评分结论
+    retry: int             # 已重试次数
     answer: str
+    sources: list[str]
 
-qa_chain = build_qa_chain()
 
-def rag_node(state: ChatState):
-    q = state["question"]
-    hist = state["history_text"]
-    ans = qa_chain.invoke({"question": q, "history": hist})
-    return {"answer": ans}
+# ---------------------------------------------------------------- 工具
+def _history_text(state: ChatState, skip_last_user: bool = False) -> str:
+    """优先用 checkpointer 里的消息，退化时才用调用方传进来的字符串。
 
+    skip_last_user：生成答案时用。rewrite 节点已经把本轮问题塞进 messages 了，
+    这时再把它当「历史」喂一遍，等于问题在提示词里出现两次，容易让模型以为
+    用户在重复追问。所以生成侧取 messages[:-1]。
+    """
+    msgs = state.get("messages") or []
+    if skip_last_user and msgs and isinstance(msgs[-1], HumanMessage):
+        msgs = msgs[:-1]
+    if msgs:
+        lines = [
+            f"{'用户' if isinstance(m, HumanMessage) else 'AI'}：{m.content}"
+            for m in msgs[-8:]
+            if isinstance(m, (HumanMessage, AIMessage))
+        ]
+        if lines:
+            return "\n".join(lines)
+    return state.get("history_text") or ""
+
+
+# ---------------------------------------------------------------- 节点
+def rewrite_node(state: ChatState) -> dict:
+    """把带代词/省略的追问补全成能独立检索的问句。"""
+    question = state["question"]
+    history = _history_text(state)
+    update: dict = {"messages": [HumanMessage(content=question)], "retry": state.get("retry", 0)}
+
+    if not history:
+        update["query"] = question
+        return update
+
+    try:
+        rewritten = (condense_chain.invoke({"history": history, "question": question}) or "").strip()
+    except Exception:
+        rewritten = ""  # 改写失败不阻断主流程，退回原问题
+    update["query"] = rewritten or question
+    return update
+
+
+def retrieve_node(state: ChatState) -> dict:
+    """向量召回。距离越小越相关（当前 Chroma 是 l2 平方距离，单位向量下 d = 2 - 2cos）。"""
+    hits = get_vector_store().search_with_score(state.get("query") or state["question"], k=RETRIEVE_K)
+    return {"hits": hits}
+
+
+def grade_node(state: ChatState) -> dict:
+    """评分：目前用距离阈值，将来换成 gte-rerank-v2 打分只需要改这一个函数。"""
+    hits = state.get("hits") or []
+    if not hits:
+        return {"best_distance": 9.9, "relevant": False}
+    best = min(score for _, score in hits)
+    return {"best_distance": float(best), "relevant": best <= RETRIEVAL_THRESHOLD}
+
+
+def retry_node(state: ChatState) -> dict:
+    """退一步：丢掉改写结果，直接用原问题再检索一次。"""
+    return {"query": state["question"], "retry": state.get("retry", 0) + 1}
+
+
+def generate_node(state: ChatState) -> dict:
+    docs = [d for d, _ in (state.get("hits") or [])]
+    answer = (qa_prompt | llm | StrOutputParser()).invoke({
+        "context": format_qa_docs(docs),
+        "history": _history_text(state, skip_last_user=True) or "（这是第一轮提问，暂无历史）",
+        "question": state["question"],
+    })
+
+    sources: list[str] = []
+    for d in docs:
+        meta = d.metadata or {}
+        src = meta.get("origin_file") or meta.get("file_name")
+        if src and src not in sources:
+            sources.append(src)
+
+    return {"answer": answer, "sources": sources, "messages": [AIMessage(content=answer)]}
+
+
+def refuse_node(state: ChatState) -> dict:
+    answer = (
+        f"你的笔记中没有找到相关内容。\n\n"
+        f"（最接近的片段距离 {state.get('best_distance', 9.9):.2f}，"
+        f"未达到可信阈值 {RETRIEVAL_THRESHOLD}；已放宽查询重试 {state.get('retry', 0)} 次。）"
+    )
+    return {"answer": answer, "sources": [], "messages": [AIMessage(content=answer)]}
+
+
+# ---------------------------------------------------------------- 路由
+def route_after_grade(state: ChatState) -> Literal["generate", "retry", "refuse"]:
+    """条件边：返回的是「下一个节点的名字」，不是 True/False。"""
+    if state.get("relevant"):
+        return "generate"
+    if state.get("retry", 0) < MAX_RETRY:
+        return "retry"
+    return "refuse"
+
+
+# ---------------------------------------------------------------- 建图
 def build_chat_graph():
     builder = StateGraph(ChatState)
-    builder.add_node("rag_infer", rag_node)
-    builder.add_edge(START, "rag_infer")
-    builder.add_edge("rag_infer", END)
-    graph = builder.compile()
-    return graph
+
+    builder.add_node("rewrite", rewrite_node)
+    builder.add_node("retrieve", retrieve_node)
+    builder.add_node("grade", grade_node)
+    builder.add_node("retry", retry_node)
+    builder.add_node("generate", generate_node)
+    builder.add_node("refuse", refuse_node)
+
+    builder.add_edge(START, "rewrite")
+    builder.add_edge("rewrite", "retrieve")
+    builder.add_edge("retrieve", "grade")
+    # 唯一的岔路口：达标生成 / 不达标重试 / 重试过仍不达标拒答
+    builder.add_conditional_edges(
+        "grade",
+        route_after_grade,
+        {"generate": "generate", "retry": "retry", "refuse": "refuse"},
+    )
+    builder.add_edge("retry", "retrieve")  # ← 回边：LCEL 做不到的就是这一根
+    builder.add_edge("generate", END)
+    builder.add_edge("refuse", END)
+
+    # checkpointer：每走完一个节点存一份快照，按 thread_id 取回 → 多轮记忆
+    return builder.compile(checkpointer=InMemorySaver())
+
+
+# ---------------------------------------------------------------- 便捷调用
+_GRAPH = None
+
+
+def get_graph():
+    """进程内单例：图（以及它内部的 checkpointer）只建一次。
+
+    每次调用都 build_chat_graph() 会重新 new 一个 InMemorySaver，
+    等于每个问题都是全新会话，多轮记忆直接失效。
+    """
+    global _GRAPH
+    if _GRAPH is None:
+        _GRAPH = build_chat_graph()
+    return _GRAPH
+
+
+def ask(question: str, thread_id: str = "default", history_text: str = "") -> dict:
+    """一次提问的封装：显式传 thread_id，同一个 thread 的追问自动带上历史。"""
+    out = get_graph().invoke(
+        {"question": question, "history_text": history_text, "retry": 0},
+        config={"configurable": {"thread_id": thread_id}},
+    )
+    return {"answer": out.get("answer", ""), "sources": out.get("sources", []),
+            "best_distance": out.get("best_distance"), "relevant": out.get("relevant"),
+            "retry": out.get("retry", 0)}
+
+
+if __name__ == "__main__":
+    # 手工验证：python -m core.graph_chat "虚拟环境是什么"
+    q = sys.argv[1] if len(sys.argv) > 1 else "虚拟环境是什么"
+    r = ask(q, thread_id="cli-test")
+    print(f"\n问题：{q}")
+    print(f"最相似距离：{r['best_distance']:.4f}　达标：{r['relevant']}　重试：{r['retry']}")
+    print(f"来源：{r['sources']}")
+    print(f"\n回答：\n{r['answer']}")

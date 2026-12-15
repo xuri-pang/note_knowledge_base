@@ -4,7 +4,9 @@
 当前工作目录。这样无论用 `streamlit run app.py`、PyCharm 直接运行，
 还是从其他目录调用，指向的都是同一份数据。
 """
+import logging
 import os
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -32,5 +34,61 @@ PERSIST_DIR = BASE_DIR / "chroma_db"
 CATALOG_FILE = BASE_DIR / "note_catalog.md"
 UPLOAD_TMP = BASE_DIR / "upload_tmp"
 
+# 检索参数：召回条数 + 可信阈值
+# Chroma 用的是余弦距离（collection_metadata={"hnsw:space": "cosine"}），
+# 距离 = 1 - cos，取值 0~2，越小越相关：
+#   阈值 0.60 ≈ cos 0.40（宽松，短关键词查询能过）
+#   阈值 0.55 ≈ cos 0.45（严格，适合完整问句）
+RETRIEVE_K = int(os.getenv("RETRIEVE_K", "4"))
+RETRIEVAL_THRESHOLD = float(os.getenv("RETRIEVAL_THRESHOLD", "0.6"))
+
+# 入库分类收敛：AI 抽取分类时优先从以下规范分类中选择（与库内现有分类保持一致）。
+# 若确实无法归入，模型可输出简短新分类，代码会记录 warning 但不阻断上传。
+ALLOWED_CATEGORIES = [
+    "Python基础",
+    "Python",
+    "LangChain",
+    "RAG",
+    "Prompt工程",
+    "Streamlit",
+    "AI基础",
+    "AI工具",
+    "AI工程",
+    "项目开发",
+    "高数",
+]
+
 PERSIST_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_TMP.mkdir(parents=True, exist_ok=True)
+
+# 运行日志（已在 .gitignore 中排除）：logs/app.log，单文件 1MB，滚动保留 3 份
+LOG_DIR = BASE_DIR / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+_logging_ready = False
+
+
+def get_logger(name: str) -> logging.Logger:
+    """项目统一的日志入口。
+
+    Streamlit 每次交互都会从头重跑脚本，所以这里用模块级标记保证只配置一次。
+    否则每 rerun 一次就多挂一个 handler，同一条日志会被打印、写入多遍。
+    """
+    global _logging_ready
+    root = logging.getLogger("note_kb")
+    if not _logging_ready:
+        root.setLevel(logging.INFO)
+        fmt = logging.Formatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+        file_handler = RotatingFileHandler(
+            LOG_DIR / "app.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(fmt)
+        console_handler = logging.StreamHandler()
+        console_handler.setFormatter(fmt)
+        root.addHandler(file_handler)
+        root.addHandler(console_handler)
+        _logging_ready = True
+    return root.getChild(name)

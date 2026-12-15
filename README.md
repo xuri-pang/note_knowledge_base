@@ -10,10 +10,12 @@
 
 | 维度 | 现状 |
 | --- | --- |
-| 已实现 | 上传解析 → AI 抽取分类/标签/目录 → 分类筛选检索 → 多轮 RAG 问答（带来源） |
-| 数据规模 | 单用户、本地 Chroma；当前 3 篇笔记 / 5 个 chunk（小样本验证阶段） |
-| 编排 | LangGraph 有状态图（当前单节点，多节点改造见 Roadmap） |
-| 评估 | 黄金测试集与指标脚本开发中，暂无数值指标 |
+| 已实现 | 上传解析 → AI 抽取分类/标签/目录 → 分类筛选检索 → 多轮 RAG 问答（带来源、低相关度拒答）→ 笔记管理（查看切分 / 删除 / 增量更新） |
+| 数据规模 | 单用户、本地 Chroma；当前 36 篇笔记 / 113 个 chunk（余弦距离） |
+| 数据管理 | 内容指纹（md5）判重：同名同内容跳过，内容有变更则覆盖旧版本；删除时同步清理向量库 / 全局目录 / 原始文件，并写入审计日志 |
+| 编排 | LangGraph 6 节点有状态图：改写 → 检索 → 评分 →（生成 / 重试 / 拒答），checkpointer 按 `thread_id` 管多轮 |
+| 切分 | 两级：按 `一.` / `一、` 切节 → 节内按「段落 → 句末标点 → 换行 → 逗号」降级装块（550/80），跨主题块占比 6% |
+| 评估 | 文件级 31 题：Hit@1 74.2% / Hit@3 93.5%；块级 26 题：Chunk@1 57.7% / CtxPrecision@4 53.8%（生成侧指标待补，见 Roadmap） |
 
 > 项目仍在校准阶段，没有拿未经验证的数字充门面。指标补全后会更新到本文档。
 
@@ -38,16 +40,23 @@ flowchart LR
     end
 
     subgraph 问答
-        K[用户提问] --> L[LangGraph<br/>rag_infer 节点]
-        L --> M[按问题召回]
-        M --> N[拼接参考资料<br/>含文件名]
-        N --> O[仅依据资料作答<br/>并标注来自《文件》]
+        K[用户提问] --> L[rewrite<br/>问题改写]
+        L --> M[retrieve<br/>向量召回]
+        M --> N[grade<br/>距离评分]
+        N -->|达标| O[generate<br/>仅依据资料作答]
+        N -->|不达标| P[retry<br/>放宽查询]
+        P --> M
+        N -->|重试仍不达标| Q[refuse<br/>明确拒答]
+        O --> R[标注来源 + 写入会话]
+        Q --> R
     end
 
     D --> H
     D --> M
     E --> I
 ```
+
+问答侧用一个 `thread_id` 对应一条会话线，历史由 checkpointer 存取；点「重新提问」就是换一个 `thread_id`，天然开新话题。
 
 ---
 
@@ -81,6 +90,20 @@ metadata 字段约定：
 - 数据路径基于项目根目录计算，不依赖启动时的工作目录
 - 向量库封装在 `VectorStoreService` 单类内，将来换库只改这一处
 
+### 4. 数据生命周期：先算后删、先库后目录
+
+写操作最容易留下脏数据，这里用顺序约束兜住：
+
+```
+新建/更新：落盘 → 切分 → AI 标注 →（若是更新）删旧块 → 写库 → 最后写目录
+删除：      删库块 → 删目录条目 → 删原始文件 → 写审计日志
+```
+
+- **先算后删**：切分和 AI 标注都可能失败，这三步排在删旧数据之前，失败时旧版本原封不动
+- **先库后目录**：向量库写成功才写 `note_catalog.md`，目录里不会出现指向空数据的条目
+- **目录操作幂等**：写入前先清同名条目，删除时按块精确比对文件名，其余字节原样保留
+- **可追溯**：删除、更新都写 `logs/app.log`，事后能查"哪篇、什么时候、清了多少块"
+
 ---
 
 ## 快速开始
@@ -112,17 +135,25 @@ streamlit run app.py
 
 ```
 note_knowledge_base/
-├── app.py                  # Streamlit 入口（三个页签）
+├── app.py                  # Streamlit 入口（四个页签：上传 / 检索 / 问答 / 笔记管理）
 ├── core/
-│   ├── config.py           # 路径 / 模型 / 密钥
+│   ├── config.py           # 路径 / 模型 / 密钥 / 检索参数 / 日志
 │   ├── document_loader.py  # 解析与切分
-│   ├── vector_service.py   # Chroma 封装：检索、去重、统计
-│   ├── chains.py           # 分类抽取链、检索校验链、RAG 链
-│   └── graph_chat.py       # LangGraph 问答图
+│   ├── note_manager.py     # 笔记生命周期：入库、增量更新、删除（含事务顺序）
+│   ├── vector_service.py   # Chroma 封装：检索、去重、按文件增删、切分查看
+│   ├── net_guard.py        # 模型调用重试与网络自检
+│   ├── chains.py           # 分类抽取链、检索校验链、RAG prompt、目录读写
+│   └── graph_chat.py       # LangGraph 6 节点问答图
+├── eval/
+│   ├── questions.jsonl     # 检索评测题库
+│   ├── run_eval.py         # 文件级评测：Hit@k / MRR
+│   ├── run_eval_chunk.py   # 块级评测：Chunk@k / CtxPrecision / 术语覆盖
+│   └── report.md           # 历次评测结果
 ├── requirements.txt
 ├── .env.example
 ├── chroma_db/              # 向量库（本地生成，不入库）
 ├── upload_tmp/             # 上传落地文件（不入库）
+├── logs/                   # 运行与审计日志 logs/app.log（不入库）
 └── note_catalog.md         # 全局目录（本地生成，不入库）
 ```
 
@@ -132,7 +163,7 @@ note_knowledge_base/
 
 **P0 · 可用性与正确性**
 
-- [ ] Chroma 改用 cosine 距离（当前默认 l2，长笔记分数整体下移，阈值定不住）
+- [x] Chroma 改用 cosine 距离（`collection_metadata={"hnsw:space": "cosine"}`，阈值 0.6 ≈ cos 0.4）
 - [ ] 检索加 `similarity_score_threshold` 与空结果判空（`format_docs` 当前缺判空）
 - [ ] 元数据表迁 SQLite，替换两处全表 `vectorstore.get()`
 - [ ] 目录按命中文件注入，替代整份 `note_catalog.md` 入 prompt
@@ -142,16 +173,20 @@ note_knowledge_base/
 **P1 · 检索质量**
 
 - [ ] 黄金测试集（40–60 条）+ Hit Rate@k / MRR / 引用准确率
+- [x] 块级评估：Chunk@k / CtxPrecision@4 / 术语覆盖（`eval/run_eval_chunk.py`）
 - [ ] 向量 + BM25 混合召回（RRF 融合），专有名词场景补齐
 - [ ] `gte-rerank-v2` 重排 + 按来源文件去重
-- [ ] Markdown 按标题切分，`section_path` 进 metadata
+- [x] 按笔记结构切分（`一.` / `一、` 切节 → 节内按段落 / 句末标点降级），跨主题块 41% → 6%
 - [ ] 分类收敛：入库时给定已有分类列表，避免近义分类膨胀
 
 **P2 · 体验与工程**
 
-- [ ] LangGraph 扩为多节点：查询改写 → 意图路由 → 召回 → 相关性评分 → 生成（评分不过重试）
+- [x] LangGraph 扩为多节点：查询改写 → 召回 → 相关性评分 → 生成（不足重试 / 判断拒答）
+- [x] 文档管理面板：列表 / 查看切分 / 删除（库 + 目录 + 原始文件三处联动）
+- [x] 内容指纹（md5）判重：同名同内容跳过，内容有变更则覆盖旧版本
+- [x] 写操作审计日志（`logs/app.log`，1MB 滚动保留 3 份）
+- [ ] 自动化测试（切分 / 碎片合并 / 判重 / 目录增删）
 - [ ] 流式输出 + 会话持久化（`session_id` 隔离）
-- [ ] 文档管理面板：列表 / 删除 / 重新入库（`delete_by_file` 已有，待接 UI）
 - [ ] 批量上传 + 进度 + 失败重试 + 429 指数退避
 - [ ] 引用角标可回跳原文 chunk
 - [ ] 部署在线 demo
@@ -161,7 +196,7 @@ note_knowledge_base/
 ## 已知限制
 
 - 单用户单会话，无鉴权、无租户隔离
-- 去重按文件名判断，文件内容改了重传会被判为已存在
+- 改造前入库的旧数据没有 `content_md5`，重传这些文件会走「覆盖重建」而不是跳过；重传一次即可补上指纹
 - `add_documents` 未显式传 `batch_size`，chunk 数量大时可能触发 embedding 单批上限
 - JSON 抽取失败无重试与降级，会中断整次上传
 - 尚无自动化测试
