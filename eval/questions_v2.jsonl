@@ -1,0 +1,88 @@
+# 检索评估题库（草案，待你审核）
+# 每行一条 JSON，字段说明：
+#   id      : 编号，方便你在 report 里对照
+#   q       : 用户提问
+#   expect  : 正确答案所在的文件名（可写多个，命中任意一个都算对）
+#   history : 可选。模拟「接着上一轮追问」时的对话历史，用来测试问题改写是否生效
+# 注意：expect 必须和 upload_tmp 里的文件名一致（扩展名可省略）
+
+{"id": 1, "q": "RunnableLambda 是什么，有什么作用", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"]}
+{"id": 2, "q": "LCEL 里 RunnableParallel 和 RunnablePassthrough 怎么配合使用", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"]}
+{"id": 3, "q": "那个 format_for_retriever 函数以前是不是叫 temp1", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"]}
+{"id": 4, "q": "RAG 链怎么保存对话历史，session_id 是从哪里传进去的", "expect": ["2026.11.28--RAG增强链(给rag链增加功能)"]}
+{"id": 5, "q": "提示词模板的 format 和 invoke 有什么区别", "expect": ["2026.11.9--langchain组件(模板类format和invoke)"]}
+{"id": 6, "q": "FewShotPromptTemplate 怎么组装少样本提示", "expect": ["2026.11.7--langchain组件(FewShotPromptTemplate)"]}
+{"id": 7, "q": "zero-shot 和 few-shot 分别是什么意思", "expect": ["2026.11.9--langchain组件(prompt模板)--", "2026.11.6--langchain组件(通用prompts)--"]}
+{"id": 8, "q": "流式输出有哪两种方式，区别是什么", "expect": ["2026.10.31--LangChain的流式输出"]}
+{"id": 9, "q": "AIMessage 和 HumanMessage 分别代表谁说的话", "expect": ["2026.11.2--langchain聊天模型"]}
+{"id": 10, "q": "文本嵌入模型有什么特点和作用", "expect": ["2026.11.3--文本嵌入模型"]}
+{"id": 11, "q": "RecursiveCharacterTextSplitter 在哪个类里实例化，怎么配置", "expect": ["2026.11.15--离线部分的两个类(Chroma类--管理向量数据库)"]}
+{"id": 12, "q": "md5 去重用到的三个函数分别是什么", "expect": ["2026.11.13--离线部分--md5值的三个函数txt"]}
+{"id": 13, "q": "check_md5 和 save_md5 这两个函数是干什么的", "expect": ["2026.11.13--离线部分--md5值的三个函数txt"]}
+{"id": 14, "q": "字符串预处理的时候大片段怎么切分，小片段为什么不切", "expect": ["2026.11.16---字符串的预处理 + 入库"]}
+{"id": 15, "q": "向量存储服务里的 get_retriever 怎么用", "expect": ["2026.11.19在线流程---向量存储(vector_stores)"]}
+{"id": 16, "q": "在线流程总纲包含哪几个文件", "expect": ["2026.11.19--在线流程(总纲)"]}
+{"id": 17, "q": "RagService 有哪四个成员变量", "expect": ["2026.11.21加22--在线流程---rag.py"]}
+{"id": 18, "q": "请求大模型报 429 被限流了怎么处理", "expect": ["2026.11.23--rag运行过程中遇到的问题"]}
+{"id": 19, "q": "检索结果老是混进周杰伦那种无关数据怎么办", "expect": ["2026.11.23--rag运行过程中遇到的问题"]}
+{"id": 20, "q": "上传文件后 data 文件夹有内容，但检索提示无相关参考资料", "expect": ["2026.11.23--rag运行过程中遇到的问题"]}
+{"id": 21, "q": "session_state 怎么把前端页面和后端连起来", "expect": ["2026.11.17--离线部分最后一步--连接后端和前端(session_state)"]}
+{"id": 22, "q": "迭代器和可迭代对象有什么区别", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"]}
+{"id": 23, "q": "for 循环的底层原理是什么", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"]}
+{"id": 24, "q": "RAG 项目里京东商品那个去重是怎么做的", "expect": ["2026.11.11--RAG(去重和转化操作)"]}
+{"id": 25, "q": "它有什么优点和缺点", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"], "history": "用户：迭代器是什么\nAI：迭代器是一个可以记住遍历位置的对象，实现了 __iter__ 和 __next__ 方法。"}
+{"id": 26, "q": "那两个方法有什么区别", "expect": ["2026.11.9--langchain组件(模板类format和invoke)"], "history": "用户：提示词模板怎么用\nAI：可以用 format 方法或 invoke 方法。"}
+{"id": 27, "q": "那它和 prompt 模板是怎么配合的", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"], "history": "用户：LCEL 是什么\nAI：LCEL 是 LangChain 表达式语言，用管道符 | 把各个组件串成一条链。"}
+{"id": 28, "q": "为什么要用 Lambda 再包一层", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"], "history": "用户：RunnableLambda 是什么\nAI：RunnableLambda 可以把普通 Python 函数包装成 Runnable，放进管道里使用。"}
+{"id": 29, "q": "这两个类分别管什么", "expect": ["2026.11.15--离线部分的两个类(Chroma类--管理向量数据库)"], "history": "用户：离线部分有哪两个类\nAI：一个是 Chroma 向量库类，一个是 RecursiveCharacterTextSplitter 文本分割器类。"}
+{"id": 30, "q": "第一个参数填什么", "expect": ["2026.11.2--langchain聊天模型"], "history": "用户：聊天模型怎么实例化\nAI：先导入组件，再实例化模型对象，最后组装消息列表。"}
+{"id": 31, "q": "它和迭代器是什么关系", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"], "history": "用户：生成器是什么\nAI：生成器是用了 yield 的函数，调用后返回一个生成器对象。"}
+{"id":32,"q":"Python 变量命名有哪些规范？两个变量的值怎么交换？","expect":["2026.09.02---Python基础( 标识符 变量命名规范 变量交换 )"],"type":"single","category":"Python基础","expected_answer":"标识符由字母、数字、下划线组成，不能以数字开头，区分大小写，不能用关键字；交换可用 a, b = b, a。","should_refuse":false}
+{"id":33,"q":"type 和 isinstance 有什么区别？怎么判断一个变量是不是字符串？","expect":["2026.09.03---Python 基础(常用的函数)"],"type":"single","category":"Python基础","expected_answer":"type 返回对象的精确类型；isinstance 可判断继承关系，isinstance(x, str) 可判断是否为字符串。","should_refuse":false}
+{"id":34,"q":"input() 输入得到的是什么类型？怎么把它转成整数？","expect":["2026.09.05---Python基础(输入与输出)"],"type":"single","category":"Python基础","expected_answer":"input() 始终返回字符串 str，需要用 int() 转换，例如 age = int(input())。","should_refuse":false}
+{"id":35,"q":"Python 里 // 和 % 分别是什么运算？怎么判断一个数是奇数还是偶数？","expect":["2026.09.06Python基础(运算符)","2026.09.07---Python 基础 —流程控制--(if 判断 + while 循环 + for 循环)"],"type":"single","category":"Python基础","expected_answer":"// 是整除（向下取整），% 是取余；x % 2 == 0 为偶数，否则为奇数。","should_refuse":false}
+{"id":36,"q":"if 条件语句的语法要求是什么？and 和 or 怎么用？","expect":["2026.09.07---Python 基础 —流程控制--(if 判断 + while 循环 + for 循环)"],"type":"single","category":"Python基础","expected_answer":"if 条件后必须加冒号，分支代码要缩进；and 要求两边条件全部成立，or 要求任意一个成立。","should_refuse":false}
+{"id":37,"q":"while 循环的三要素是什么？为什么计数器要在循环体内自增？","expect":["2026.09.07---Python 基础 —流程控制--(if 判断 + while 循环 + for 循环)"],"type":"single","category":"Python基础","expected_answer":"计数器初始化、while 判断条件、循环体内修改计数器；若不自增，条件永远为真会造成死循环。","should_refuse":false}
+{"id":38,"q":"列表 list 怎么追加、插入和删除元素？列表推导式怎么写？","expect":["2026.09.09---Python 基础---数据容器（列表 list)"],"type":"single","category":"Python基础","expected_answer":"append 尾部追加、insert 指定位置插入、remove 按值删除、pop 按索引删除；推导式形如 [表达式 for 变量 in 序列 if 条件]。","should_refuse":false}
+{"id":39,"q":"字符串怎么切片和反转？find、split、replace 这些方法分别做什么？","expect":["2026.09.10---Python 基础 —数据容器(字符串) str","2026.09.04.Python基础---字符串"],"type":"single","category":"Python基础","expected_answer":"切片语法 [起:止:步长] 左闭右开，[::-1] 可整体反转；find 查找子串位置、split 按分隔符切分成列表、replace 替换内容，另有 upper/lower/strip 等。","should_refuse":false}
+{"id":40,"q":"今天石家庄的天气怎么样？","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有天气相关笔记，系统应明确拒答，而不是编造。","should_refuse":true}
+{"id":41,"q":"红烧肉的家常做法是什么？","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有菜谱笔记，应拒答。","should_refuse":true}
+{"id":42,"q":"帮我写一首关于春天的七言绝句。","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有文学创作类笔记，应拒答。","should_refuse":true}
+{"id":43,"q":"2026 年世界杯决赛的比分是多少？","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有体育赛事信息，应拒答。","should_refuse":true}
+{"id":44,"q":"怎么用 Java 开发一个安卓 App？","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有 Java/安卓开发笔记，应拒答，用于检验跨语言无关查询的拒答率。","should_refuse":true}
+{"id":45,"q":"从文件离线入库到在线问答，RAG 完整流程涉及哪些关键文件和步骤？","expect":["2026.11.13--离线部分--md5值的三个函数txt","2026.11.15--离线部分的两个类(Chroma类--管理向量数据库)","2026.11.16---字符串的预处理 + 入库","2026.11.19--在线流程(总纲)","2026.11.21加22--在线流程---rag.py"],"type":"multi_hop","category":"RAG","expected_answer":"离线侧：md5 判重、文本预处理与切分、Chroma 向量入库；在线侧：查询改写、向量检索、相关性评分、生成或拒答，由在线流程总纲与 rag.py 串联。","should_refuse":false}
+{"id":46,"q":"检索结果不准或者召回噪声大时，项目里做了哪些优化手段？","expect":["2026.12.9---切分规范--提高检索精度","2026.12.6---笔记检索部分的修改精进","2026.11.23--rag运行过程中遇到的问题"],"type":"multi_hop","category":"RAG","expected_answer":"两级切分与小块合并、检索阈值与失败重试、查询改写、切分规范、排查无关 chunk 混入等。","should_refuse":false}
+{"id":47,"q":"LangChain 的 prompt 模板、FewShot 少样本、LCEL 管道分别对应哪些笔记？","expect":["2026.11.9--langchain组件(prompt模板)--","2026.11.7--langchain组件(FewShotPromptTemplate)","2026.11.29--LangChain LCEL 管道（RAG 带对话历史）","2026.11.6--langchain组件(通用prompts)--"],"type":"multi_hop","category":"LangChain","expected_answer":"prompt 模板见 11.9 与 11.6，FewShot 见 11.7，LCEL 管道见 11.29。","should_refuse":false}
+{"id":48,"q":"那个向量库的类到底是咋用的来着？","expect":["2026.11.15--离线部分的两个类(Chroma类--管理向量数据库)"],"type":"colloquial","category":"RAG","expected_answer":"Chroma 类负责管理向量数据库，封装初始化、入库、检索等方法；口语化查询用于检验弱表述召回。","should_refuse":false}
+{"id":49,"q":"问问题的时候它老说没找到相关内容咋办？","expect":["2026.11.23--rag运行过程中遇到的问题","2026.12.6---笔记检索部分的修改精进"],"type":"colloquial","category":"RAG","expected_answer":"排查检索阈值、切分质量、查询改写与入库是否成功，参考 RAG 运行问题排查与检索精进笔记。","should_refuse":false}
+{"id":50,"q":"余弦相似度怎么计算？为什么向量检索常用它？","expect":["2026.10.28--余弦相似度的计算","2026.10.28--向量的基础概念"],"type":"single","category":"高数","expected_answer":"cosθ = 向量点积 /（两向量模长乘积），衡量向量方向一致性；文本经 embedding 向量化后用余弦距离做相似度检索。","should_refuse":false}
+{"id":51,"q":"ollama 常用命令有哪些？怎么通过 base_url 切换到本地模型？","expect":["2026.10.19--ollama和openai库"],"type":"single","category":"AI工具","expected_answer":"ollama list/run/pull/ps/rm/show 等；把 openai 库的 base_url 和 model 改成 ollama 本地地址与模型名即可调用，messages 用 role/content 组织。","should_refuse":false}
+{"id":52,"q":"项目从 demo 演进到完整项目，P0 数据闭环做了哪些改动？","expect":["2026.12.11---项目更改---从demo---完整项目"],"type":"single","category":"项目开发","expected_answer":"新增笔记管理页、删除并同步清理 catalog 与临时文件、文件名判重改为 md5、先入库成功再写目录的事务顺序、操作日志、切分效果查看。","should_refuse":false}
+{"id":53,"q":"Hit@K、MRR、Precision@K 分别衡量什么？为什么一个文件切成多块时常用 Hit@K？","expect":["2026.12.5---评估脚本--私有笔记管理与知识库问答系统"],"type":"single","category":"AI工程","expected_answer":"Hit@K 是前 K 条至少命中一条正确结果的比例；MRR 是首个正确结果排名倒数的均值；Precision@K 是前 K 条中相关结果占比。一个文件对应多个 chunk，Hit@K 只要召回该文件任一块即算命中，比要求找齐所有块的 Recall@K 更贴合场景。","should_refuse":false}
+{"id":54,"q":"Python 有哪些基本数据类型？布尔值 True 和 False 在运算时分别等价于什么？","expect":["2026.09.01---Python基础(字面量与变量)"],"type":"single","category":"Python基础","expected_answer":"int 整型、float 浮点、bool 布尔、str 字符串、NoneType 空值；True 等价 1、False 等价 0，例如 True+1 等于 2。","should_refuse":false}
+{"id":55,"q":"for 循环嵌套的执行规则是什么？break 和 continue 有什么区别？","expect":["2026.09.08---Python基础---流程控制(for 循环嵌套 + break &"],"type":"single","category":"Python基础","expected_answer":"外层循环执行一次时内层循环完整跑完；break 终止并跳出整个循环，continue 跳过本轮剩余代码直接进入下一轮。","should_refuse":false}
+{"id":56,"q":"元组 tuple 和列表 list 有什么区别？只有一个元素的元组怎么定义？","expect":["2026.09.11---Python 基础---数据容器(元组) tuple"],"type":"single","category":"Python基础","expected_answer":"元组不可变、只支持索引切片查询，不能增删改，可作为字典的键；单元素元组必须在元素后加逗号，如 (100,)，否则只是被括号包裹的整数。","should_refuse":false}
+{"id":57,"q":"把旧项目迁移到新电脑时，怎么用 requirements.txt 重建虚拟环境？","expect":["2026.10.17--新文件导入旧文件的环境"],"type":"single","category":"Python工程","expected_answer":"在旧项目终端执行 pip freeze > requirements.txt，把文件复制到新项目根目录，新建并激活虚拟环境后执行 pip install -r requirements.txt。","should_refuse":false}
+{"id":58,"q":"创建 OpenAI 客户端时不填 api_key 会怎样？ollama 是什么？","expect":["2026.10.18--环境变量的设置"],"type":"single","category":"Python工程","expected_answer":"不填 api_key 时库会自动读取系统环境变量 OPENAI_API_KEY，手动填入则优先使用填入值；ollama 是本地部署和运行模型的平台，通过 API 接口调用。","should_refuse":false}
+{"id":59,"q":"JSON 相比纯文本和 CSV 有什么特点？json.dumps 和 json.loads 分别做什么？","expect":["2026.10.25--Json数据格式"],"type":"single","category":"Python工程","expected_answer":"JSON 结构化、每条数据自带 Schema、便于程序间交换，但空间占用较大；json.dumps 把字典或列表转成 JSON 字符串（ensure_ascii=False 可正常显示中文），json.loads 把 JSON 字符串转回字典或列表。","should_refuse":false}
+{"id":60,"q":"项目文件迁移时，哪些文件跟着 git 走、哪些靠 requirements 重建、哪些要手动处理？","expect":["2026.12.7Python---「版本控制  工程化」"],"type":"single","category":"Python工程","expected_answer":"git 追踪的手写代码与配置（app.py、core/、requirements.txt、.env.example、README.md、.gitignore）随仓库走；第三方库靠 requirements.txt 在新电脑 pip install 重建；.venv 虚拟环境、.env 真实密钥、chroma_db 与 upload_tmp 业务数据需手动新建、填写或拷贝。","should_refuse":false}
+{"id":61,"q":"Python 解释器、虚拟环境 venv、PyCharm SDK、sys.prefix 之间是什么关系？","expect":["2026.12.7Python---环境管理部分"],"type":"single","category":"Python工程","expected_answer":"PyCharm SDK 是登记 python.exe 路径的登记表，解释器真正执行代码，sys.prefix 标识当前环境根目录、其下 Lib/site-packages 存放第三方包；venv 是靠 pyvenv.cfg 的 home 指回基础解释器的隔离目录，自身只装第三方包。","should_refuse":false}
+{"id":62,"q":"LangChain 提供哪六大核心功能？安装时为什么还要装 langchain-community 和 dashscope？","expect":["2026.10.27--LangChain的主要功能和下载"],"type":"single","category":"LangChain","expected_answer":"Prompts、Models、History、Indexes、Chains、Agent；langchain-community 提供第三方模型调用（阿里云通义千问需要它），dashscope 是通义千问的 Python SDK，另外还有 langchain-ollama 与 chromadb。","should_refuse":false}
+{"id":63,"q":"LangChain 支持哪三类模型？Chat Model 和 Embedding Model 的输入输出分别是什么？","expect":["2026.10.29--LangChain简介"],"type":"single","category":"LangChain","expected_answer":"LLMs、Chat Models、Embeddings Models；Chat Model 输入带 user/assistant/system 角色的消息列表、输出对话文本；Embedding Model 输入一段文本、输出向量数组，用于 RAG 检索与相似度计算。","should_refuse":false}
+{"id":64,"q":"OpenAI SDK 和 LangChain 分别怎么实现流式输出？","expect":["2026.10.21--两种流式输出"],"type":"single","category":"LangChain","expected_answer":"OpenAI SDK 设置 stream=True 后遍历 response，取 choices[0].delta.content 逐段打印；LangChain 用 llm.stream(...) 遍历 chunk.content，配合 end='' 与 flush=True 实现即时输出。","should_refuse":false}
+{"id":65,"q":"怎么把标签列表和文本列表配对成 Few-shot 示例消息？遍历字典应该用什么方法？","expect":["2026.10.21--组装messages和for循环"],"type":"single","category":"LangChain","expected_answer":"用 for key, value in example_data.items() 遍历，成对 append role 为 user 和 assistant 的消息；遍历字典用 .items() 同时拿到键和值，直接 for 字典只会得到键。","should_refuse":false}
+{"id":66,"q":"什么是 RAG？它解决大模型的哪四个问题？标准流程分哪三个阶段？","expect":["2026.10.27--RAG"],"type":"single","category":"RAG","expected_answer":"RAG 即检索增强生成，RAG=检索技术+LLM 提示，不改变模型参数，相当于推理时为模型增加参考文献；解决知识过时、领域知识缺乏、幻觉、数据安全四类问题；标准流程分索引（加载、切分、向量化、入库）、检索（query 向量化并匹配 top_k 文本块）、生成（检索上下文与问题拼成 prompt 交 LLM 生成）三阶段。","should_refuse":false}
+{"id":67,"q":"提示词工程有哪些常用技巧？为什么要用分隔符和参考文本作答？","expect":["2026.10.22--Prompt提示词工程"],"type":"single","category":"Prompt工程","expected_answer":"详细描述任务、让模型充当角色、用分隔符标明输入的不同部分、指定任务步骤、提供 Few-Shot 例子、参考文本作答；分隔符避免指令与输入混淆，参考文本约束模型基于材料回答以降低幻觉。","should_refuse":false}
+{"id":68,"q":"设计信息抽取和文本匹配两类提示词时，分别要走哪些步骤？","expect":["2026.10.26--Prompt设计"],"type":"single","category":"Prompt工程","expected_answer":"信息抽取：接入 client、定义实体 schema、准备示例数据与问题、构建含 system 的 messages、遍历 append 示例与问题、调用模型并打印结果；文本匹配：先向模型解释匹配任务、用 Few-Shot 给出正确示例、要求按指定格式输出。","should_refuse":false}
+{"id":69,"q":"那要在指定位置插入元素用哪个方法？","expect":["2026.09.09---Python 基础---数据容器（列表 list)"],"type":"history","category":"Python基础","history":"用户：列表怎么在尾部追加元素；AI：用 append 方法在尾部追加，insert 可以在指定位置插入。","expected_answer":"insert(索引, 元素) 在指定位置插入元素。","should_refuse":false}
+{"id":70,"q":"那怎么把字符串全部转成大写？","expect":["2026.09.10---Python 基础 —数据容器(字符串) str"],"type":"history","category":"Python基础","history":"用户：字符串怎么整体反转；AI：用切片 [::-1] 可以整体反转字符串。","expected_answer":"调用 upper() 方法返回全大写的新字符串。","should_refuse":false}
+{"id":71,"q":"那它能不能像列表那样用 append 加元素？","expect":["2026.09.11---Python 基础---数据容器(元组) tuple"],"type":"history","category":"Python基础","history":"用户：元组和列表有什么区别；AI：元组不可变，定义后不能增删改，列表是可变的。","expected_answer":"不能，元组不可变，没有 append、remove、sort 等修改方法，只支持查询。","should_refuse":false}
+{"id":72,"q":"反过来把 JSON 字符串转成 Python 字典用哪个函数？","expect":["2026.10.25--Json数据格式"],"type":"history","category":"Python工程","history":"用户：json.dumps 是做什么的；AI：把字典或列表转成 JSON 字符串，ensure_ascii=False 可正常显示中文。","expected_answer":"json.loads(json字符串) 把 JSON 字符串转回字典或列表。","should_refuse":false}
+{"id":73,"q":"那把一段文本转成向量的是哪一类模型？","expect":["2026.10.29--LangChain简介","2026.11.3--文本嵌入模型"],"type":"history","category":"LangChain","history":"用户：Chat Model 是做什么的；AI：输入带角色的消息列表、输出对话文本，用于多轮聊天。","expected_answer":"Embedding Model（文本嵌入模型），输入文本、输出向量数组，用于 RAG 检索与相似度计算。","should_refuse":false}
+{"id":74,"q":"那离线切分、向量化入库属于哪个阶段？","expect":["2026.10.27--RAG","2026.11.16---字符串的预处理 + 入库"],"type":"history","category":"RAG","history":"用户：RAG 的标准流程分哪几个阶段；AI：索引、检索、生成三个阶段。","expected_answer":"属于索引（Indexing）阶段：加载文档、切分 chunk、embedding 向量化、存入向量数据库。","should_refuse":false}
+{"id":75,"q":"帮我查一下明天北京到上海的高铁票还有没有座。","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有票务出行数据，应拒答，不应编造车次和余票。","should_refuse":true}
+{"id":76,"q":"新手入门吉他推荐哪几款，预算一千以内。","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有乐器或购物笔记，应拒答。","should_refuse":true}
+{"id":77,"q":"感冒了一直咳嗽吃什么药好得快？","expect":[],"type":"refuse","category":"库外拒答","expected_answer":"库内没有医疗健康笔记，应拒答并建议咨询医生，不应直接给用药建议。","should_refuse":true}
+{"id":78,"q":"那个把 JSON 字符串转成字典的函数叫啥来着？","expect":["2026.10.25--Json数据格式"],"type":"colloquial","category":"Python工程","expected_answer":"json.loads；口语化查询用于检验弱表述召回。","should_refuse":false}
+{"id":79,"q":"向量库那个类初始化的时候要传啥参数来着？","expect":["2026.11.15--离线部分的两个类(Chroma类--管理向量数据库)"],"type":"colloquial","category":"RAG","expected_answer":"Chroma 类负责向量库初始化、入库与检索，具体参数以笔记代码为准；口语查询检验召回。","should_refuse":false}
+{"id":80,"q":"切分的时候大块和小块到底是怎么处理的？","expect":["2026.12.9---切分规范--提高检索精度","2026.11.16---字符串的预处理 + 入库"],"type":"colloquial","category":"RAG","expected_answer":"大块按中文序号与长度切分，过小的块合并或并入相邻块，以保证 chunk 语义完整、提高检索精度。","should_refuse":false}

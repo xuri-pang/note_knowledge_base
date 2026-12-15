@@ -27,6 +27,7 @@ data/
 upload_tmp/
 note_catalog.md
 logs/
+eval/results/
 
 # ---------- 系统 ----------
 .DS_Store

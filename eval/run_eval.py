@@ -31,9 +31,10 @@ REPORT_FILE = EVAL_DIR / "report.md"
 
 
 # ---------- 题库读取 ----------
-def load_questions() -> list[dict]:
+def load_questions(path: str | Path | None = None) -> list[dict]:
+    qfile = Path(path) if path else QUESTIONS_FILE
     items = []
-    text = QUESTIONS_FILE.read_text(encoding="utf-8")
+    text = qfile.read_text(encoding="utf-8")
     for lineno, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
@@ -41,7 +42,7 @@ def load_questions() -> list[dict]:
         try:
             items.append(json.loads(line))
         except json.JSONDecodeError as e:
-            raise SystemExit(f"questions.jsonl 第 {lineno} 行不是合法 JSON：{e}")
+            raise SystemExit(f"{qfile.name} 第 {lineno} 行不是合法 JSON：{e}")
     return items
 
 
@@ -77,10 +78,10 @@ def check_expects(items: list[dict], known_files: set[str]) -> list[tuple]:
 
 
 # ---------- 评估主流程 ----------
-def evaluate(k: int = 4, rewrite: bool = False, delay: float = 0.3, tag: str = "") -> dict:
+def evaluate(k: int = 4, rewrite: bool = False, delay: float = 0.3, tag: str = "", questions_file: str | Path | None = None) -> dict:
     vs = get_vector_store()
     retriever = vs.get_retriever(k=k)
-    items = load_questions()
+    items = load_questions(questions_file)
 
     # 前置校验：expect 里的文件名必须能在库里找到
     known = {norm(name) for name in vs.get_source_summary().keys()}
@@ -217,10 +218,11 @@ def main():
     parser.add_argument("--rewrite", action="store_true", help="对有 history 的题目先做问题改写")
     parser.add_argument("--delay", type=float, default=0.3, help="每题间隔秒数，防限流")
     parser.add_argument("--tag", type=str, default="", help="本次跑的标记，写进报告标题")
+    parser.add_argument("--questions", type=str, default="", help="题库 JSONL 路径，默认 eval/questions.jsonl")
     parser.add_argument("--no-report", action="store_true", help="只打印，不写 report.md")
     args = parser.parse_args()
 
-    result = evaluate(k=args.k, rewrite=args.rewrite, delay=args.delay, tag=args.tag)
+    result = evaluate(k=args.k, rewrite=args.rewrite, delay=args.delay, tag=args.tag, questions_file=args.questions or None)
     print_summary(result["metrics"])
     if not args.no_report:
         append_report(result)
