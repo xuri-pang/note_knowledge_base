@@ -1,0 +1,39 @@
+# 检索评估题库（草案，待你审核）
+# 每行一条 JSON，字段说明：
+#   id      : 编号，方便你在 report 里对照
+#   q       : 用户提问
+#   expect  : 正确答案所在的文件名（可写多个，命中任意一个都算对）
+#   history : 可选。模拟「接着上一轮追问」时的对话历史，用来测试问题改写是否生效
+# 注意：expect 必须和 upload_tmp 里的文件名一致（扩展名可省略）
+
+{"id": 1, "q": "RunnableLambda 是什么，有什么作用", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"]}
+{"id": 2, "q": "LCEL 里 RunnableParallel 和 RunnablePassthrough 怎么配合使用", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"]}
+{"id": 3, "q": "那个 format_for_retriever 函数以前是不是叫 temp1", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"]}
+{"id": 4, "q": "RAG 链怎么保存对话历史，session_id 是从哪里传进去的", "expect": ["2026.11.28--RAG增强链(给rag链增加功能)"]}
+{"id": 5, "q": "提示词模板的 format 和 invoke 有什么区别", "expect": ["2026.11.9--langchain组件(模板类format和invoke)"]}
+{"id": 6, "q": "FewShotPromptTemplate 怎么组装少样本提示", "expect": ["2026.11.7--langchain组件(FewShotPromptTemplate)"]}
+{"id": 7, "q": "zero-shot 和 few-shot 分别是什么意思", "expect": ["2026.11.9--langchain组件(prompt模板)--", "2026.11.6--langchain组件(通用prompts)--"]}
+{"id": 8, "q": "流式输出有哪两种方式，区别是什么", "expect": ["2026.10.31--LangChain的流式输出"]}
+{"id": 9, "q": "AIMessage 和 HumanMessage 分别代表谁说的话", "expect": ["2026.11.2--langchain聊天模型"]}
+{"id": 10, "q": "文本嵌入模型有什么特点和作用", "expect": ["2026.11.3--文本嵌入模型"]}
+{"id": 11, "q": "RecursiveCharacterTextSplitter 在哪个类里实例化，怎么配置", "expect": ["2026.11.15--离线部分的两个类(Chroma类--管理向量数据库)"]}
+{"id": 12, "q": "md5 去重用到的三个函数分别是什么", "expect": ["2026.11.13--离线部分--md5值的三个函数txt"]}
+{"id": 13, "q": "check_md5 和 save_md5 这两个函数是干什么的", "expect": ["2026.11.13--离线部分--md5值的三个函数txt"]}
+{"id": 14, "q": "字符串预处理的时候大片段怎么切分，小片段为什么不切", "expect": ["2026.11.16---字符串的预处理 + 入库"]}
+{"id": 15, "q": "向量存储服务里的 get_retriever 怎么用", "expect": ["2026.11.19在线流程---向量存储(vector_stores)"]}
+{"id": 16, "q": "在线流程总纲包含哪几个文件", "expect": ["2026.11.19--在线流程(总纲)"]}
+{"id": 17, "q": "RagService 有哪四个成员变量", "expect": ["2026.11.21加22--在线流程---rag.py"]}
+{"id": 18, "q": "请求大模型报 429 被限流了怎么处理", "expect": ["2026.11.23--rag运行过程中遇到的问题"]}
+{"id": 19, "q": "检索结果老是混进周杰伦那种无关数据怎么办", "expect": ["2026.11.23--rag运行过程中遇到的问题"]}
+{"id": 20, "q": "上传文件后 data 文件夹有内容，但检索提示无相关参考资料", "expect": ["2026.11.23--rag运行过程中遇到的问题"]}
+{"id": 21, "q": "session_state 怎么把前端页面和后端连起来", "expect": ["2026.11.17--离线部分最后一步--连接后端和前端(session_state)"]}
+{"id": 22, "q": "迭代器和可迭代对象有什么区别", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"]}
+{"id": 23, "q": "for 循环的底层原理是什么", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"]}
+{"id": 24, "q": "RAG 项目里京东商品那个去重是怎么做的", "expect": ["2026.11.11--RAG(去重和转化操作)"]}
+{"id": 25, "q": "它有什么优点和缺点", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"], "history": "用户：迭代器是什么\nAI：迭代器是一个可以记住遍历位置的对象，实现了 __iter__ 和 __next__ 方法。"}
+{"id": 26, "q": "那两个方法有什么区别", "expect": ["2026.11.9--langchain组件(模板类format和invoke)"], "history": "用户：提示词模板怎么用\nAI：可以用 format 方法或 invoke 方法。"}
+{"id": 27, "q": "那它和 prompt 模板是怎么配合的", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"], "history": "用户：LCEL 是什么\nAI：LCEL 是 LangChain 表达式语言，用管道符 | 把各个组件串成一条链。"}
+{"id": 28, "q": "为什么要用 Lambda 再包一层", "expect": ["2026.11.29--LangChain LCEL 管道（RAG 带对话历史）"], "history": "用户：RunnableLambda 是什么\nAI：RunnableLambda 可以把普通 Python 函数包装成 Runnable，放进管道里使用。"}
+{"id": 29, "q": "这两个类分别管什么", "expect": ["2026.11.15--离线部分的两个类(Chroma类--管理向量数据库)"], "history": "用户：离线部分有哪两个类\nAI：一个是 Chroma 向量库类，一个是 RecursiveCharacterTextSplitter 文本分割器类。"}
+{"id": 30, "q": "第一个参数填什么", "expect": ["2026.11.2--langchain聊天模型"], "history": "用户：聊天模型怎么实例化\nAI：先导入组件，再实例化模型对象，最后组装消息列表。"}
+{"id": 31, "q": "它和迭代器是什么关系", "expect": ["2026.11.16--关于迭代器(interator)和迭代对象(interable)"], "history": "用户：生成器是什么\nAI：生成器是用了 yield 的函数，调用后返回一个生成器对象。"}
