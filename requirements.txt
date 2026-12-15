@@ -13,6 +13,10 @@ langchain-text-splitters==1.2.0
 langchain-classic==1.1.0
 langgraph==1.2.24
 
+# 混合检索（BM25 关键词路 + 中文分词，与向量路 RRF 融合）
+rank_bm25==0.2.2
+jieba==0.42.1
+
 # 向量库
 chromadb==1.5.9
 

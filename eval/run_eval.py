@@ -5,10 +5,13 @@
 据此算出 Hit@1 / Hit@K / MRR。
 
 用法：
-    python eval/run_eval.py                    # 基线：k=4，不做问题改写
+    python eval/run_eval.py                    # 基线：k=4，不做问题改写，纯向量
     python eval/run_eval.py --rewrite          # 带 history 的题先改写再检索
     python eval/run_eval.py --k 6              # 改召回条数
     python eval/run_eval.py --rewrite --k 4 --tag 改写后
+    python eval/run_eval.py --rewrite --hybrid --tag 混合检索   # BM25+向量 RRF
+    python eval/run_eval.py --hybrid --vec-weight 1.5 --bm25-weight 0.7 --tag 向量加权
+    python eval/run_eval.py --hybrid --limit 8 --no-report     # 混合检索冒烟
 
 结果会打印到终端，同时追加写入 eval/report.md，方便做前后对比。
 """
@@ -78,10 +81,34 @@ def check_expects(items: list[dict], known_files: set[str]) -> list[tuple]:
 
 
 # ---------- 评估主流程 ----------
-def evaluate(k: int = 4, rewrite: bool = False, delay: float = 0.3, tag: str = "", questions_file: str | Path | None = None) -> dict:
+def evaluate(
+    k: int = 4,
+    rewrite: bool = False,
+    delay: float = 0.3,
+    tag: str = "",
+    questions_file: str | Path | None = None,
+    hybrid: bool = False,
+    rrf_k: int = 60,
+    vector_n: int = 20,
+    bm25_n: int = 20,
+    vec_weight: float = 1.0,
+    bm25_weight: float = 1.0,
+    limit: int = 0,
+) -> dict:
     vs = get_vector_store()
-    retriever = vs.get_retriever(k=k)
+    if hybrid:
+        # 混合检索：向量路 + BM25 路 RRF 融合；复用同一个 vs 实例
+        from core.hybrid_retriever import get_hybrid_retriever
+
+        hybrid_retriever = get_hybrid_retriever(vs)
+        retriever = None
+    else:
+        hybrid_retriever = None
+        retriever = vs.get_retriever(k=k)
+
     items = load_questions(questions_file)
+    if limit and limit > 0:
+        items = items[:limit]
 
     # 前置校验：expect 里的文件名必须能在库里找到
     known = {norm(name) for name in vs.get_source_summary().keys()}
@@ -99,7 +126,8 @@ def evaluate(k: int = 4, rewrite: bool = False, delay: float = 0.3, tag: str = "
     hit1 = hit3 = hitk = 0
     mrr_sum = 0.0
 
-    print(f"\n开始评估：k={k}，问题改写={'开' if rewrite else '关'}，共 {len(items)} 题\n")
+    mode_desc = "BM25+向量 RRF" if hybrid else "纯向量"
+    print(f"\n开始评估：k={k}，问题改写={'开' if rewrite else '关'}，检索={mode_desc}，共 {len(items)} 题\n")
 
     for i, item in enumerate(items, 1):
         qid = item.get("id", i)
@@ -119,7 +147,15 @@ def evaluate(k: int = 4, rewrite: bool = False, delay: float = 0.3, tag: str = "
             if rewritten:
                 query = rewritten
 
-        docs = retriever.invoke(query)
+        if hybrid:
+            hybrid_hits = hybrid_retriever.search(
+                query, k=k, vector_top_n=vector_n, bm25_top_n=bm25_n, rrf_k=rrf_k,
+                vec_weight=vec_weight, bm25_weight=bm25_weight,
+            )
+            docs = [d for d, _ in hybrid_hits]
+        else:
+            docs = retriever.invoke(query)
+
         seen = []
         for d in docs:
             m = d.metadata or {}
@@ -164,6 +200,12 @@ def evaluate(k: int = 4, rewrite: bool = False, delay: float = 0.3, tag: str = "
         "k": k,
         "mrr": mrr_sum / total,
         "rewrite": rewrite,
+        "hybrid": hybrid,
+        "rrf_k": rrf_k,
+        "vector_n": vector_n,
+        "bm25_n": bm25_n,
+        "vec_weight": vec_weight,
+        "bm25_weight": bm25_weight,
         "tag": tag,
     }
     return {"metrics": metrics, "rows": rows}
@@ -172,7 +214,13 @@ def evaluate(k: int = 4, rewrite: bool = False, delay: float = 0.3, tag: str = "
 # ---------- 输出 ----------
 def print_summary(metrics: dict):
     print("\n" + "=" * 46)
-    print(f"题数 {metrics['total']}  |  K = {metrics['k']}  |  改写 = {'开' if metrics['rewrite'] else '关'}")
+    mode = "BM25+向量 RRF" if metrics.get("hybrid") else "纯向量"
+    print(f"题数 {metrics['total']}  |  K = {metrics['k']}  |  改写 = {'开' if metrics['rewrite'] else '关'}  |  检索 = {mode}")
+    if metrics.get("hybrid"):
+        print(
+            f"RRF k={metrics['rrf_k']}  向量候选={metrics['vector_n']}  "
+            f"BM25候选={metrics['bm25_n']}  权重 v={metrics.get('vec_weight', 1.0)}/b={metrics.get('bm25_weight', 1.0)}"
+        )
     print(f"Hit@1  : {metrics['hit@1']:.1%}")
     print(f"Hit@3  : {metrics['hit@3']:.1%}")
     print(f"Hit@{metrics['k']}  : {metrics['hit@k']:.1%}")
@@ -187,9 +235,15 @@ def append_report(result: dict):
     if not REPORT_FILE.exists():
         REPORT_FILE.write_text("# 检索评估报告\n", encoding="utf-8")
 
+    mode = "混合BM25+RRF" if m.get("hybrid") else "纯向量"
+    extra = (
+        f"　RRFk={m['rrf_k']} 向量候选={m['vector_n']} BM25候选={m['bm25_n']} "
+        f"权重v={m.get('vec_weight', 1.0)}/b={m.get('bm25_weight', 1.0)}"
+        if m.get("hybrid") else ""
+    )
     lines = [
         "",
-        f"## {ts}　K={m['k']}　改写={'开' if m['rewrite'] else '关'}　{m['tag']}",
+        f"## {ts}　K={m['k']}　改写={'开' if m['rewrite'] else '关'}　{mode}{extra}　{m['tag']}",
         "",
         f"- 题数：{m['total']}",
         f"- **Hit@1：{m['hit@1']:.1%}**",
@@ -219,10 +273,23 @@ def main():
     parser.add_argument("--delay", type=float, default=0.3, help="每题间隔秒数，防限流")
     parser.add_argument("--tag", type=str, default="", help="本次跑的标记，写进报告标题")
     parser.add_argument("--questions", type=str, default="", help="题库 JSONL 路径，默认 eval/questions.jsonl")
+    parser.add_argument("--hybrid", action="store_true", help="启用 BM25+向量 RRF 混合检索（默认纯向量）")
+    parser.add_argument("--rrf-k", type=int, default=60, help="RRF 融合常数，默认 60")
+    parser.add_argument("--vector-n", type=int, default=20, help="混合检索向量路候选数，默认 20")
+    parser.add_argument("--bm25-n", type=int, default=20, help="混合检索 BM25 路候选数，默认 20")
+    parser.add_argument("--vec-weight", type=float, default=1.0, help="混合检索向量路 RRF 权重，默认 1.0")
+    parser.add_argument("--bm25-weight", type=float, default=1.0, help="混合检索 BM25 路 RRF 权重，默认 1.0")
+    parser.add_argument("--limit", type=int, default=0, help="只跑前 N 题（冒烟用），0=全部")
     parser.add_argument("--no-report", action="store_true", help="只打印，不写 report.md")
     args = parser.parse_args()
 
-    result = evaluate(k=args.k, rewrite=args.rewrite, delay=args.delay, tag=args.tag, questions_file=args.questions or None)
+    result = evaluate(
+        k=args.k, rewrite=args.rewrite, delay=args.delay, tag=args.tag,
+        questions_file=args.questions or None,
+        hybrid=args.hybrid, rrf_k=args.rrf_k, vector_n=args.vector_n,
+        bm25_n=args.bm25_n, vec_weight=args.vec_weight, bm25_weight=args.bm25_weight,
+        limit=args.limit,
+    )
     print_summary(result["metrics"])
     if not args.no_report:
         append_report(result)
