@@ -11,13 +11,14 @@
 | 维度 | 现状 |
 | --- | --- |
 | 已实现 | 上传解析 → AI 抽取分类/标签/目录 → 分类筛选检索 → 多轮 RAG 问答（带来源、低相关度拒答）→ 笔记管理（查看切分 / 删除 / 增量更新） |
-| 数据规模 | 单用户、本地 Chroma；当前 36 篇笔记 / 113 个 chunk（余弦距离） |
+| 数据规模 | 单用户、本地 Chroma；当前 **49 篇笔记 / 186 个 chunk**（cosine 距离，2026-12-15 核对） |
 | 数据管理 | 内容指纹（md5）判重：同名同内容跳过，内容有变更则覆盖旧版本；删除时同步清理向量库 / 全局目录 / 原始文件，并写入审计日志 |
 | 编排 | LangGraph 6 节点有状态图：改写 → 检索 → 评分 →（生成 / 重试 / 拒答），checkpointer 按 `thread_id` 管多轮 |
 | 切分 | 两级：按 `一.` / `一、` 切节 → 节内按「段落 → 句末标点 → 换行 → 逗号」降级装块（550/80），跨主题块占比 6% |
-| 评估 | 文件级 31 题：Hit@1 74.2% / Hit@3 93.5%；块级 26 题：Chunk@1 57.7% / CtxPrecision@4 53.8%（生成侧指标待补，见 Roadmap） |
+| 混合检索 | 已实现 **BM25（jieba 分词）+ 向量 RRF 融合**（`core/hybrid_retriever.py`，k=60、等权、两路各取 top20）；默认关闭，`.env` 设 `USE_HYBRID=1` 开启，评测用 `--hybrid` |
+| 评估 | 自建 **80 题评测集**（72 库内 + 8 库外拒答，覆盖全部 49 篇、5 类题型），检索侧 Hit@K/MRR 与生成侧引用/拒答率自动评测；生成侧最新混合 RRF（grade 修复后）Hit@1 76.4% / Hit@3 98.6% / Hit@K **100.0%**、MRR 0.869，库外拒答 100%、引用精确率 100%（详见 `eval/report.md`、`eval/report_generation.md`） |
 
-> 项目仍在校准阶段，没有拿未经验证的数字充门面。指标补全后会更新到本文档。
+> 以上指标均来自 `eval/` 离线评测（rules 裁判，非线上监控），口径与逐题明细见评测报告；项目仍在校准阶段，没有拿未经验证的数字充门面。
 
 ---
 
@@ -34,14 +35,14 @@ flowchart LR
 
     subgraph 检索
         F[关键词 / 问题] --> G{分类筛选}
-        G --> H[向量召回 top-k]
+        G --> H[向量召回 top-k<br/>或 BM25+向量 RRF 混合]
         H --> I[LLM 校验补漏<br/>剔除无关片段]
         I --> J[标注来源的输出]
     end
 
     subgraph 问答
         K[用户提问] --> L[rewrite<br/>问题改写]
-        L --> M[retrieve<br/>向量召回]
+        L --> M[retrieve<br/>向量 / 混合 RRF]
         M --> N[grade<br/>距离评分]
         N -->|达标| O[generate<br/>仅依据资料作答]
         N -->|不达标| P[retry<br/>放宽查询]
@@ -127,6 +128,10 @@ streamlit run app.py
 
 打开 <http://localhost:8501>，在「上传笔记」页签上传文件即可入库。
 
+**可选：开启混合检索（BM25 + 向量 RRF）**
+
+在 `.env` 中加一行 `USE_HYBRID=1` 后重启；默认 `0` 走纯向量。RRF 只决定喂给生成节点的块顺序，grade 拒答阈值仍使用向量余弦距离，二者解耦。命令行评测可直接加 `--hybrid`（见 `eval/run_eval_generation.py --help`）。
+
 > Key 申请：阿里云百炼控制台 → API-KEY 管理。未配置时启动会直接报错并提示配置方式，不会静默失败。
 
 ---
@@ -137,18 +142,25 @@ streamlit run app.py
 note_knowledge_base/
 ├── app.py                  # Streamlit 入口（四个页签：上传 / 检索 / 问答 / 笔记管理）
 ├── core/
-│   ├── config.py           # 路径 / 模型 / 密钥 / 检索参数 / 日志
+│   ├── config.py           # 路径 / 模型 / 密钥 / 检索与混合检索参数 / 日志
 │   ├── document_loader.py  # 解析与切分
 │   ├── note_manager.py     # 笔记生命周期：入库、增量更新、删除（含事务顺序）
 │   ├── vector_service.py   # Chroma 封装：检索、去重、按文件增删、切分查看
+│   ├── hybrid_retriever.py  # BM25 + 向量 RRF 混合检索（search / search_chat）
 │   ├── net_guard.py        # 模型调用重试与网络自检
-│   ├── chains.py           # 分类抽取链、检索校验链、RAG prompt、目录读写
-│   └── graph_chat.py       # LangGraph 6 节点问答图
+│   ├── chains.py           # 分类抽取链、检索校验链、RAG prompt、目录读写（旧 LCEL 链）
+│   └── graph_chat.py       # LangGraph 6 节点问答图（主链，支持混合检索）
 ├── eval/
-│   ├── questions.jsonl     # 检索评测题库
-│   ├── run_eval.py         # 文件级评测：Hit@k / MRR
-│   ├── run_eval_chunk.py   # 块级评测：Chunk@k / CtxPrecision / 术语覆盖
-│   └── report.md           # 历次评测结果
+│   ├── questions.jsonl         # 旧版 31 题检索回归集
+│   ├── questions_v2.jsonl     # 80 题评测集（72 库内 + 8 库外拒答，5 类题型）
+│   ├── run_eval.py            # 检索侧评测：Hit@k / MRR，支持 --hybrid 与权重参数
+│   ├── run_eval_generation.py # 生成侧评测：引用精确率/覆盖率、拒答率，支持 --hybrid
+│   ├── run_eval_chunk.py      # 块级评测：Chunk@k / CtxPrecision / 术语覆盖
+│   ├── report.md              # 检索侧历次 A/B 报告
+│   ├── report_generation.md   # 生成侧历次对照报告（顶部为最新汇总）
+│   └── results/               # 逐题 JSON 与运行日志（本地生成，不入库）
+├── scripts/
+│   └── normalize_metadata.py  # 元数据归一化 / 分类收敛工具（一次性治理脚本）
 ├── requirements.txt
 ├── .env.example
 ├── chroma_db/              # 向量库（本地生成，不入库）
@@ -172,12 +184,12 @@ note_knowledge_base/
 
 **P1 · 检索质量**
 
-- [ ] 黄金测试集（40–60 条）+ Hit Rate@k / MRR / 引用准确率
+- [x] 黄金测试集 + Hit Rate@k / MRR / 引用准确率：80 题（72 库内 + 8 库外拒答，5 类题型），检索侧 `run_eval.py`、生成侧 `run_eval_generation.py`
 - [x] 块级评估：Chunk@k / CtxPrecision@4 / 术语覆盖（`eval/run_eval_chunk.py`）
-- [ ] 向量 + BM25 混合召回（RRF 融合），专有名词场景补齐
-- [ ] `gte-rerank-v2` 重排 + 按来源文件去重
+- [x] 向量 + BM25 混合召回（RRF 融合）：`core/hybrid_retriever.py`，jieba 分词 + BM25Okapi + RRF（k=60 等权），已完成检索侧 6 组与生成侧 A/B；默认关闭，`USE_HYBRID=1` 开启
+- [ ] `gte-rerank-v2` 重排 + 按来源文件去重（解决等权 RRF 下 Hit@1 下降，待选型/计费决策）
 - [x] 按笔记结构切分（`一.` / `一、` 切节 → 节内按段落 / 句末标点降级），跨主题块 41% → 6%
-- [ ] 分类收敛：入库时给定已有分类列表，避免近义分类膨胀
+- [x] 分类收敛：入库时给定 11 类白名单（`core/config.py: ALLOWED_CATEGORIES`）+ 入库校验，避免近义分类膨胀
 
 **P2 · 体验与工程**
 
@@ -185,21 +197,25 @@ note_knowledge_base/
 - [x] 文档管理面板：列表 / 查看切分 / 删除（库 + 目录 + 原始文件三处联动）
 - [x] 内容指纹（md5）判重：同名同内容跳过，内容有变更则覆盖旧版本
 - [x] 写操作审计日志（`logs/app.log`，1MB 滚动保留 3 份）
-- [ ] 自动化测试（切分 / 碎片合并 / 判重 / 目录增删）
-- [ ] 流式输出 + 会话持久化（`session_id` 隔离）
-- [ ] 批量上传 + 进度 + 失败重试 + 429 指数退避
+- [ ] 自动化测试（切分 / 碎片合并 / 判重 / 目录增删，pytest + CI）
+- [x] 多轮会话与 `thread_id` 隔离（LangGraph InMemorySaver，进程内，重启丢失）
+- [ ] 会话持久化（SQLite checkpointer，重启保留历史）+ 流式输出
+- [x] 批量上传 + 进度条 + 逐文件失败收集（`app.py` 上传页）；429 指数退避待完善
 - [ ] 引用角标可回跳原文 chunk
-- [ ] 部署在线 demo
+- [ ] 部署在线 demo（FastAPI + Docker + 静态聊天页，见 #5）
 
 ---
 
 ## 已知限制
 
 - 单用户单会话，无鉴权、无租户隔离
-- 改造前入库的旧数据没有 `content_md5`，重传这些文件会走「覆盖重建」而不是跳过；重传一次即可补上指纹
+- 混合检索默认关闭（`USE_HYBRID=0`），且尚未在 Streamlit 界面提供开关；当前线上问答仍走纯向量，混合方案仅完成离线 A/B 验证
+- 多轮历史存于 LangGraph `InMemorySaver`（进程内），服务重启后会话丢失；持久化见 Roadmap
+- 评测集为自建 80 题、rules 裁判（文件名命中 + 引用正则 + 拒答 marker），能客观衡量检索/引用/拒答，但不评判答案语义忠实度，样本规模有限，结论需结合逐题明细
+- 阈值 0.6 对部分口语化查询偏严（如 #49 距离 0.6281 临界误拒），库外 #44（0.64）正确拒答，区分度仍需数据驱动扫参或 rerank
 - `add_documents` 未显式传 `batch_size`，chunk 数量大时可能触发 embedding 单批上限
 - JSON 抽取失败无重试与降级，会中断整次上传
-- 尚无自动化测试
+- 尚无自动化测试与 CI
 
 以上均在 Roadmap 中，不隐藏。
 
@@ -207,4 +223,6 @@ note_knowledge_base/
 
 ## 技术栈
 
-`Python 3.13` · `Streamlit` · `LangChain` · `LangGraph` · `Chroma` · `DashScope（qwen-plus / text-embedding-v2）` · `pypdf`
+`Python 3.13` · `Streamlit` · `LangChain` · `LangGraph` · `Chroma` · `DashScope（qwen-plus / text-embedding-v2）` · `BM25（rank_bm25 + jieba）` · `pypdf` · `python-dotenv`
+
+> 规划中（尚未引入）：`FastAPI` + `Uvicorn` + `Docker`（在线 demo 与容器化部署，见 Roadmap P2）。
