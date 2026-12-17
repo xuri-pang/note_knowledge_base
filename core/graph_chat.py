@@ -22,15 +22,54 @@ from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.output_parsers import StrOutputParser
+from langchain_community.chat_models.tongyi import ChatTongyi
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
 from core.chains import condense_chain, format_qa_docs, llm, qa_prompt
 from core import config
 from core.config import RETRIEVAL_THRESHOLD, RETRIEVE_K
+from core.net_guard import FRIENDLY_TIP, NET_ERRORS, LLMCallError
 from core.vector_service import get_vector_store
 
 MAX_RETRY = 1  # 最多放宽重试几次，防止死循环
+
+
+# ---------------------------------------------------------------- 流式模型
+_stream_llm = None
+
+
+def _get_stream_llm() -> ChatTongyi:
+    """专门用于流式的模型实例。
+
+    为什么不能复用 chains.py 里的 llm：那里被 with_retry_runnable 包成了
+    RunnableLambda，它只会 `.invoke`，`.stream` 时退化成「一次性返回整段」，
+    所以永远拿不到逐字 token。流式必须用真模型 + streaming=True。
+    """
+    global _stream_llm
+    if _stream_llm is None:
+        _stream_llm = ChatTongyi(
+            model=config.CHAT_MODEL,
+            api_key=config.DASHSCOPE_API_KEY,
+            streaming=True,
+        )
+    return _stream_llm
+
+
+def _stream_answer(inputs: dict) -> str:
+    """逐字吐出答案，同时把片段推给调用方（stream_mode="custom"）。"""
+    writer = get_stream_writer()
+    chain = qa_prompt | _get_stream_llm() | StrOutputParser()
+    pieces: list[str] = []
+    try:
+        for chunk in chain.stream(inputs):
+            if chunk:
+                pieces.append(chunk)
+                writer({"type": "token", "text": chunk})
+    except NET_ERRORS as e:
+        raise LLMCallError(FRIENDLY_TIP) from e
+    return "".join(pieces)
 
 
 # ---------------------------------------------------------------- State
@@ -47,6 +86,7 @@ class ChatState(TypedDict, total=False):
     vec_best_distance: float  # 混合检索时向量路全局 top1 距离（grade 阈值用，与 RRF 排序解耦）
     relevant: bool         # 评分结论
     retry: int             # 已重试次数
+    stream: bool           # True 时生成节点逐字推送（HTTP 接口的流式模式）
     answer: str
     sources: list[str]
 
@@ -145,11 +185,14 @@ def retry_node(state: ChatState) -> dict:
 
 def generate_node(state: ChatState) -> dict:
     docs = [d for d, _ in (state.get("hits") or [])]
-    answer = (qa_prompt | llm | StrOutputParser()).invoke({
+    inputs = {
         "context": format_qa_docs(docs),
         "history": _history_text(state, skip_last_user=True) or "（这是第一轮提问，暂无历史）",
         "question": state["question"],
-    })
+    }
+    streaming = bool(state.get("stream"))
+    # 流式模式逐字推给调用方，非流式仍走原来的 invoke（Streamlit 那条路完全不受影响）
+    answer = _stream_answer(inputs) if streaming else (qa_prompt | llm | StrOutputParser()).invoke(inputs)
 
     sources: list[str] = []
     for d in docs:
@@ -157,6 +200,10 @@ def generate_node(state: ChatState) -> dict:
         src = meta.get("origin_file") or meta.get("file_name")
         if src and src not in sources:
             sources.append(src)
+
+    if streaming:
+        # 告诉调用方「正文结束，这些是来源」，避免它自己再猜
+        get_stream_writer()({"type": "end", "sources": sources, "refused": False})
 
     return {"answer": answer, "sources": sources, "messages": [AIMessage(content=answer)]}
 
@@ -167,6 +214,11 @@ def refuse_node(state: ChatState) -> dict:
         f"（最接近的片段距离 {state.get('best_distance', 9.9):.2f}，"
         f"未达到可信阈值 {RETRIEVAL_THRESHOLD}；已放宽查询重试 {state.get('retry', 0)} 次。）"
     )
+    if state.get("stream"):
+        writer = get_stream_writer()
+        # 拒答文案也走 token 推给前端，否则界面上只有一句「没有相关内容」，看不到原因
+        writer({"type": "token", "text": answer})
+        writer({"type": "end", "sources": [], "refused": True})
     return {"answer": answer, "sources": [], "messages": [AIMessage(content=answer)]}
 
 
