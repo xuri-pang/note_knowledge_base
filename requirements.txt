@@ -4,6 +4,10 @@
 # 前端
 streamlit==1.66.1
 
+# HTTP 接口层（REST + SSE 流式）
+fastapi==0.165.0
+uvicorn==0.54.0
+
 # 编排与检索
 langchain==1.5.2
 langchain-core==1.8.5

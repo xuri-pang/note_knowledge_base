@@ -122,11 +122,14 @@ pip install -r requirements.txt
 copy .env.example .env        # Windows
 # 编辑 .env，填入阿里云百炼的 DASHSCOPE_API_KEY
 
-# 4. 启动
-streamlit run app.py
+# 4. 启动（两种入口，共用同一套 core/）
+streamlit run app.py              # 界面入口
+uvicorn api.main:app --port 8000  # 接口入口
 ```
 
 打开 <http://localhost:8501>，在「上传笔记」页签上传文件即可入库。
+
+**接口入口**：打开 <http://127.0.0.1:8000> 是简易操作页（上传 / 检索 / 流式问答 / 管理），<http://127.0.0.1:8000/docs> 是自动生成的接口文档。
 
 **可选：开启混合检索（BM25 + 向量 RRF）**
 
@@ -136,11 +139,51 @@ streamlit run app.py
 
 ---
 
+## HTTP 接口
+
+内核与接入层解耦：`core/` 提供切分、检索、LangGraph 编排，`app.py`（Streamlit）和 `api/main.py`（FastAPI）是同一套内核的两个入口。接口层不含业务逻辑，只做协议转换。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health` | 健康检查 + 库规模 |
+| GET | `/documents` | 列出笔记（支持 `keyword` 筛选） |
+| GET | `/documents/{file_name}` | 查看某篇的切分结果 |
+| POST | `/documents` | 上传笔记（新建 / 内容变更则覆盖） |
+| DELETE | `/documents/{file_name}` | 删除（库 + 目录 + 原始文件） |
+| GET | `/search` | 向量检索，返回片段与距离（不调大模型） |
+| POST | `/chat` | RAG 问答，一次性返回 |
+| POST | `/chat/stream` | 同上，SSE 流式推送 |
+
+调用示例：
+
+```bash
+curl -F "file=@笔记.txt" http://127.0.0.1:8000/documents
+curl "http://127.0.0.1:8000/search?q=虚拟环境&k=3"
+curl -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
+     -d '{"question":"虚拟环境是什么","thread_id":"demo"}'
+```
+
+流式接口的事件序列（每行一个 `data:`）：
+
+```
+{"type":"start","thread_id":"..."}                  开始，回传会话 id
+{"type":"token","text":"虚拟"}                       逐字
+{"type":"end","sources":["..."],"refused":false}    正文结束，带来源
+{"type":"error","detail":"..."}                     出错
+```
+
+实现上行：图的生成节点用 `get_stream_writer()` 推 custom 事件，接口层用 `astream(stream_mode="custom")` 转发；流式模型与原来的 `llm` 分开（后者被重试包成了 `RunnableLambda`，`.stream()` 只会一次性返回，拿不到逐字 token）。Streamlit 不传 `stream` 标志，走的仍是原来的 `invoke`，互不影响。
+
+---
+
 ## 目录结构
 
 ```
 note_knowledge_base/
 ├── app.py                  # Streamlit 入口（四个页签：上传 / 检索 / 问答 / 笔记管理）
+├── api/
+│   ├── __init__.py
+│   └── main.py             # FastAPI 接入层：REST + SSE，含简易操作页（GET /）
 ├── core/
 │   ├── config.py           # 路径 / 模型 / 密钥 / 检索与混合检索参数 / 日志
 │   ├── document_loader.py  # 解析与切分
@@ -199,10 +242,12 @@ note_knowledge_base/
 - [x] 写操作审计日志（`logs/app.log`，1MB 滚动保留 3 份）
 - [ ] 自动化测试（切分 / 碎片合并 / 判重 / 目录增删，pytest + CI）
 - [x] 多轮会话与 `thread_id` 隔离（LangGraph InMemorySaver，进程内，重启丢失）
-- [ ] 会话持久化（SQLite checkpointer，重启保留历史）+ 流式输出
+- [x] REST 接口层：FastAPI 暴露入库 / 检索 / 问答 / 删除，SSE 流式输出，含简易操作页
+- [ ] 会话持久化（SQLite checkpointer，重启保留历史）
+- [x] 流式输出（`/chat/stream`，生成节点用 `get_stream_writer` 推 custom 事件）
 - [x] 批量上传 + 进度条 + 逐文件失败收集（`app.py` 上传页）；429 指数退避待完善
 - [ ] 引用角标可回跳原文 chunk
-- [ ] 部署在线 demo（FastAPI + Docker + 静态聊天页，见 #5）
+- [ ] 部署在线 demo（FastAPI + Docker，见 #5）
 
 ---
 
@@ -223,6 +268,6 @@ note_knowledge_base/
 
 ## 技术栈
 
-`Python 3.13` · `Streamlit` · `LangChain` · `LangGraph` · `Chroma` · `DashScope（qwen-plus / text-embedding-v2）` · `BM25（rank_bm25 + jieba）` · `pypdf` · `python-dotenv`
+`Python 3.13` · `FastAPI` · `Streamlit` · `LangChain` · `LangGraph` · `Chroma` · `DashScope（qwen-plus / text-embedding-v2）` · `BM25（rank_bm25 + jieba）` · `pypdf` · `python-dotenv`
 
 > 规划中（尚未引入）：`FastAPI` + `Uvicorn` + `Docker`（在线 demo 与容器化部署，见 Roadmap P2）。
