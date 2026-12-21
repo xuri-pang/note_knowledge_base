@@ -20,6 +20,14 @@ env/
 # ---------- 环境变量与密钥 ----------
 .env
 .env.local
+.env.*
+!.env.example
+
+# ---------- 工具缓存 ----------
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
 
 # ---------- 运行时产物（本地数据，不入库） ----------
 chroma_db/
@@ -32,3 +40,5 @@ eval/results/
 # ---------- 系统 ----------
 .DS_Store
 Thumbs.db
+*.log
+~$*
