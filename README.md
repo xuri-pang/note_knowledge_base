@@ -11,12 +11,12 @@
 | 维度 | 现状 |
 | --- | --- |
 | 已实现 | 上传解析 → AI 抽取分类/标签/目录 → 分类筛选检索 → 多轮 RAG 问答（带来源、低相关度拒答）→ 笔记管理（查看切分 / 删除 / 增量更新） |
-| 数据规模 | 单用户、本地 Chroma；当前 **49 篇笔记 / 186 个 chunk**（cosine 距离，2026-12-15 核对） |
+| 数据规模 | 单用户、本地 Chroma；当前 **52 篇笔记 / 226 个 chunk**（cosine 距离，2026-12-24 核对） |
 | 数据管理 | 内容指纹（md5）判重：同名同内容跳过，内容有变更则覆盖旧版本；删除时同步清理向量库 / 全局目录 / 原始文件，并写入审计日志 |
 | 编排 | LangGraph 6 节点有状态图：改写 → 检索 → 评分 →（生成 / 重试 / 拒答），checkpointer 按 `thread_id` 管多轮 |
 | 切分 | 三级：按 `一.` / `一、` 切节（允许行首缩进）→ 节内按「段落 → 句末标点 → 换行 → 逗号」降级装块（550/80）→ **节内合并修复**（短块左吞右、装不下独立并记日志、拼接剥 overlap、表格/代码块不参与合并），块 metadata 带 `section_title` / `chunk_index` |
-| 混合检索 | 已实现 **BM25（jieba 分词）+ 向量 RRF 融合**（`core/hybrid_retriever.py`，k=60、等权、两路各取 top20）；默认关闭，`.env` 设 `USE_HYBRID=1` 开启，评测用 `--hybrid` |
-| 评估 | 自建 **80 题评测集**（72 库内 + 8 库外拒答，覆盖全部 49 篇、5 类题型），检索侧 Hit@K/MRR 与生成侧引用/拒答率自动评测；生成侧最新混合 RRF（grade 修复后）Hit@1 76.4% / Hit@3 98.6% / Hit@K **100.0%**、MRR 0.869，库外拒答 100%、引用精确率 100%（详见 `eval/report.md`、`eval/report_generation.md`） |
+| 混合检索 | 已实现 **五路 RRF 融合**（向量 / BM25 / 节标题 / 文件名 / 字符 bigram，`core/hybrid_retriever.py`，k=60，候选数按各路精度分配 20/5/5/5/3，权重可配）；四路（不含向量）离线 80 题 Hit@1 由 41.2% 提升到 68.8%，见 `eval/report_5routes.md`；默认关闭，`.env` 设 `USE_HYBRID=1` 开启，评测用 `--hybrid --routes` |
+| 评估 | 自建 **80 题评测集**（72 库内 + 8 库外拒答，覆盖全部笔记、5 类题型），检索侧 Hit@K/MRR 与生成侧引用/拒答率自动评测；生成侧最新混合 RRF（grade 修复后）Hit@1 76.4% / Hit@3 98.6% / Hit@K **100.0%**、MRR 0.869，库外拒答 100%、引用精确率 100%（详见 `eval/report.md`、`eval/report_generation.md`；五路消融见 `eval/report_5routes.md`） |
 
 > 以上指标均来自 `eval/` 离线评测（rules 裁判，非线上监控），口径与逐题明细见评测报告；项目仍在校准阶段，没有拿未经验证的数字充门面。
 
@@ -130,6 +130,8 @@ uvicorn api.main:app --port 8000  # 接口入口
 打开 <http://localhost:8501>，在「上传笔记」页签上传文件即可入库。
 
 **接口入口**：打开 <http://127.0.0.1:8000> 是简易操作页（上传 / 检索 / 流式问答 / 管理），<http://127.0.0.1:8000/docs> 是自动生成的接口文档。
+
+**线上部署**：云服务器上以 **Streamlit 单进程**方式运行。两个入口不能同时跑——共用同一个 `chroma_db`（SQLite）会 `database is locked`。`deploy/` 下备有 systemd 单元与 nginx 反代配置，切到 FastAPI 后必须保持 `--workers 1`（会话 checkpointer 在进程内存，多 worker 会让同一 `thread_id` 落到不同进程），步骤见 `deploy/README-deploy.md`。
 
 **可选：开启混合检索（BM25 + 向量 RRF）**
 
@@ -248,7 +250,9 @@ note_knowledge_base/
 - [x] 流式输出（`/chat/stream`，生成节点用 `get_stream_writer` 推 custom 事件）
 - [x] 批量上传 + 进度条 + 逐文件失败收集（`app.py` 上传页）；429 指数退避待完善
 - [ ] 引用角标可回跳原文 chunk
-- [ ] 部署在线 demo（FastAPI + Docker，见 #5）
+- [x] FastAPI 接口层（REST + SSE 流式），`api/main.py`
+- [ ] 线上切到 FastAPI（当前云服务器上跑的是 Streamlit 版）
+- [ ] Docker 容器化
 
 ---
 
@@ -271,4 +275,4 @@ note_knowledge_base/
 
 `Python 3.13` · `FastAPI` · `Streamlit` · `LangChain` · `LangGraph` · `Chroma` · `DashScope（qwen-plus / text-embedding-v2）` · `BM25（rank_bm25 + jieba）` · `pypdf` · `python-dotenv`
 
-> 规划中（尚未引入）：`FastAPI` + `Uvicorn` + `Docker`（在线 demo 与容器化部署，见 Roadmap P2）。
+> 已引入：`FastAPI` + `Uvicorn`（`api/`，提供 REST 与 SSE）；未引入：`Docker`（容器化部署，见 Roadmap P2）。
