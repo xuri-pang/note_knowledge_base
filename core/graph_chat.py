@@ -136,8 +136,9 @@ def retrieve_node(state: ChatState) -> dict:
     """召回 top-k。
 
     默认纯向量余弦距离（cosine 空间下距离 = 1 - cos，越小越相关）；
-    开启 USE_HYBRID 后走 BM25+向量 RRF 融合：hits 顺序为 RRF 降序（决定喂给
-    生成节点的块顺序），第二项保留向量余弦距离（仅 BM25 召回的块为 None）供 grade 判定。
+    开启 USE_HYBRID 后走五路 RRF 融合（向量 / BM25 / 节标题 / 文件名 / 字符 bigram）：
+    hits 顺序为 RRF 降序（决定喂给生成节点的块顺序），第二项保留向量余弦距离
+    （仅非向量路召回的块为 None）供 grade 判定。用哪几路由 config.MULTI_ROUTES 决定。
     """
     query = state.get("query") or state["question"]
     if config.USE_HYBRID:
@@ -146,11 +147,10 @@ def retrieve_node(state: ChatState) -> dict:
         hits, vec_best = get_hybrid_retriever().search_chat(
             query,
             k=RETRIEVE_K,
-            vector_top_n=config.HYBRID_VECTOR_N,
-            bm25_top_n=config.HYBRID_BM25_N,
+            routes=config.MULTI_ROUTES,
+            weights=config.ROUTE_WEIGHTS,
+            per_route_top_n=config.ROUTE_TOP_N,
             rrf_k=config.HYBRID_RRF_K,
-            vec_weight=config.HYBRID_VEC_WEIGHT,
-            bm25_weight=config.HYBRID_BM25_WEIGHT,
         )
         # vec_best 为向量路全局 top1 距离，grade 用它判阈值，避免 RRF 重排后 top-k 内 min 漂移
         return {"hits": hits, "vec_best_distance": vec_best}

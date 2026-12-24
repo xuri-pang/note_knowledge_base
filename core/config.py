@@ -42,15 +42,48 @@ UPLOAD_TMP = BASE_DIR / "upload_tmp"
 RETRIEVE_K = int(os.getenv("RETRIEVE_K", "4"))
 RETRIEVAL_THRESHOLD = float(os.getenv("RETRIEVAL_THRESHOLD", "0.6"))
 
-# 混合检索（BM25 关键词路 + 向量语义路，RRF 融合）开关。
+# 混合检索（多路召回 + RRF 融合）开关。
 # 默认关闭，保持纯向量基线与线上行为；评测/演示时设 USE_HYBRID=1 或在评测脚本加 --hybrid。
 # 注意：RRF 只决定喂给生成节点的块顺序；grade 拒答阈值仍使用向量余弦距离，二者解耦。
 USE_HYBRID = os.getenv("USE_HYBRID", "0").strip() in ("1", "true", "True", "yes")
 HYBRID_RRF_K = int(os.getenv("HYBRID_RRF_K", "60"))
+# 各路的候选条数。数值来自 80 题离线消融（见 eval/report_5routes.md）：
+# RRF 里每路每条候选都投 1/(k+rank) 票，候选多的路总票数就大，
+# 低精度路会靠数量压过高精度路的准确命中，所以必须按路的精度分配候选数。
+# vector 精度最高，给 20；bm25 给 5；结构化路 5；char 兜底路 3。
 HYBRID_VECTOR_N = int(os.getenv("HYBRID_VECTOR_N", "20"))
-HYBRID_BM25_N = int(os.getenv("HYBRID_BM25_N", "20"))
+HYBRID_BM25_N = int(os.getenv("HYBRID_BM25_N", "5"))
+HYBRID_SECTION_N = int(os.getenv("HYBRID_SECTION_N", "5"))
+HYBRID_FILENAME_N = int(os.getenv("HYBRID_FILENAME_N", "5"))
+HYBRID_CHAR_N = int(os.getenv("HYBRID_CHAR_N", "3"))
 HYBRID_VEC_WEIGHT = float(os.getenv("HYBRID_VEC_WEIGHT", "1.0"))
 HYBRID_BM25_WEIGHT = float(os.getenv("HYBRID_BM25_WEIGHT", "1.0"))
+
+# 多路检索：默认五路（向量 / BM25 / 节标题 / 文件名 / 字符 bigram），
+# 用逗号分隔的字符串从环境变量覆盖，方便做消融实验，例如：
+#   USE_ROUTES=bm25,section        只跑这两路
+#   USE_ROUTES=vector,bm25         退回原来的双路行为
+MULTI_ROUTES = tuple(
+    x.strip() for x in os.getenv("USE_ROUTES", "vector,bm25,section,filename,char").split(",")
+    if x.strip()
+)
+# 每一路的 RRF 权重；结构化路权重低于向量与 BM25，避免结构化信号抢头部
+ROUTE_WEIGHTS = {
+    "vector": float(os.getenv("W_VECTOR", "1.0")),
+    "bm25": float(os.getenv("W_BM25", "1.0")),
+    "section": float(os.getenv("W_SECTION", "0.5")),
+    "filename": float(os.getenv("W_FILENAME", "0.5")),
+    "char": float(os.getenv("W_CHAR", "0.3")),
+}
+
+# 每一路的候选条数，供 graph_chat 传给检索器
+ROUTE_TOP_N = {
+    "vector": HYBRID_VECTOR_N,
+    "bm25": HYBRID_BM25_N,
+    "section": HYBRID_SECTION_N,
+    "filename": HYBRID_FILENAME_N,
+    "char": HYBRID_CHAR_N,
+}
 
 # 入库分类收敛：AI 抽取分类时优先从以下规范分类中选择（与库内现有分类保持一致）。
 # 若确实无法归入，模型可输出简短新分类，代码会记录 warning 但不阻断上传。

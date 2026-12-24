@@ -93,11 +93,14 @@ def evaluate(
     bm25_n: int = 20,
     vec_weight: float = 1.0,
     bm25_weight: float = 1.0,
+    routes: str | None = None,
     limit: int = 0,
 ) -> dict:
     vs = get_vector_store()
+    # routes 为逗号分隔的启用路名，None 时用检索器默认五路
+    route_list = tuple(x.strip() for x in routes.split(",") if x.strip()) if routes else None
     if hybrid:
-        # 混合检索：向量路 + BM25 路 RRF 融合；复用同一个 vs 实例
+        # 多路 RRF 融合；复用同一个 vs 实例（本地四路索引只构建一次）
         from core.hybrid_retriever import get_hybrid_retriever
 
         hybrid_retriever = get_hybrid_retriever(vs)
@@ -126,7 +129,10 @@ def evaluate(
     hit1 = hit3 = hitk = 0
     mrr_sum = 0.0
 
-    mode_desc = "BM25+向量 RRF" if hybrid else "纯向量"
+    mode_desc = (
+        f"多路RRF({'/'.join(route_list or ['vector', 'bm25', 'section', 'filename', 'char'])})"
+        if hybrid else "纯向量"
+    )
     print(f"\n开始评估：k={k}，问题改写={'开' if rewrite else '关'}，检索={mode_desc}，共 {len(items)} 题\n")
 
     for i, item in enumerate(items, 1):
@@ -150,7 +156,7 @@ def evaluate(
         if hybrid:
             hybrid_hits = hybrid_retriever.search(
                 query, k=k, vector_top_n=vector_n, bm25_top_n=bm25_n, rrf_k=rrf_k,
-                vec_weight=vec_weight, bm25_weight=bm25_weight,
+                routes=route_list,
             )
             docs = [d for d, _ in hybrid_hits]
         else:
@@ -206,6 +212,7 @@ def evaluate(
         "bm25_n": bm25_n,
         "vec_weight": vec_weight,
         "bm25_weight": bm25_weight,
+        "routes": ",".join(route_list) if route_list else "",
         "tag": tag,
     }
     return {"metrics": metrics, "rows": rows}
@@ -214,18 +221,33 @@ def evaluate(
 # ---------- 输出 ----------
 def print_summary(metrics: dict):
     print("\n" + "=" * 46)
-    mode = "BM25+向量 RRF" if metrics.get("hybrid") else "纯向量"
+    mode = _mode_label(metrics)
     print(f"题数 {metrics['total']}  |  K = {metrics['k']}  |  改写 = {'开' if metrics['rewrite'] else '关'}  |  检索 = {mode}")
     if metrics.get("hybrid"):
         print(
             f"RRF k={metrics['rrf_k']}  向量候选={metrics['vector_n']}  "
-            f"BM25候选={metrics['bm25_n']}  权重 v={metrics.get('vec_weight', 1.0)}/b={metrics.get('bm25_weight', 1.0)}"
+            f"BM25候选={metrics['bm25_n']}"
         )
     print(f"Hit@1  : {metrics['hit@1']:.1%}")
     print(f"Hit@3  : {metrics['hit@3']:.1%}")
     print(f"Hit@{metrics['k']}  : {metrics['hit@k']:.1%}")
     print(f"MRR    : {metrics['mrr']:.3f}")
     print("=" * 46)
+
+
+def _mode_label(m: dict) -> str:
+    """本次跑的是哪套检索：纯向量 / 多路 RRF（列出启用的路与权重）。"""
+    if not m.get("hybrid"):
+        return "纯向量"
+    from core.hybrid_retriever import DEFAULT_WEIGHTS
+
+    routes = (m.get("routes") or "vector,bm25,section,filename,char").split(",")
+    overrides = {
+        "vector": m.get("vec_weight", 1.0),
+        "bm25": m.get("bm25_weight", 1.0),
+    }
+    detail = ",".join(f"{r}@{overrides.get(r, DEFAULT_WEIGHTS.get(r, 1.0))}" for r in routes)
+    return f"多路RRF({detail})"
 
 
 def append_report(result: dict):
@@ -235,10 +257,9 @@ def append_report(result: dict):
     if not REPORT_FILE.exists():
         REPORT_FILE.write_text("# 检索评估报告\n", encoding="utf-8")
 
-    mode = "混合BM25+RRF" if m.get("hybrid") else "纯向量"
+    mode = _mode_label(m)
     extra = (
-        f"　RRFk={m['rrf_k']} 向量候选={m['vector_n']} BM25候选={m['bm25_n']} "
-        f"权重v={m.get('vec_weight', 1.0)}/b={m.get('bm25_weight', 1.0)}"
+        f"　RRFk={m['rrf_k']} 向量候选={m['vector_n']} BM25候选={m['bm25_n']}"
         if m.get("hybrid") else ""
     )
     lines = [
@@ -273,7 +294,12 @@ def main():
     parser.add_argument("--delay", type=float, default=0.3, help="每题间隔秒数，防限流")
     parser.add_argument("--tag", type=str, default="", help="本次跑的标记，写进报告标题")
     parser.add_argument("--questions", type=str, default="", help="题库 JSONL 路径，默认 eval/questions.jsonl")
-    parser.add_argument("--hybrid", action="store_true", help="启用 BM25+向量 RRF 混合检索（默认纯向量）")
+    parser.add_argument("--hybrid", action="store_true", help="启用多路 RRF 混合检索（默认纯向量）")
+    parser.add_argument(
+        "--routes", type=str, default="",
+        help="启用的检索路，逗号分隔，默认 vector,bm25,section,filename,char；"
+             "做消融时只留几路，例如 --routes bm25,section",
+    )
     parser.add_argument("--rrf-k", type=int, default=60, help="RRF 融合常数，默认 60")
     parser.add_argument("--vector-n", type=int, default=20, help="混合检索向量路候选数，默认 20")
     parser.add_argument("--bm25-n", type=int, default=20, help="混合检索 BM25 路候选数，默认 20")
@@ -288,6 +314,7 @@ def main():
         questions_file=args.questions or None,
         hybrid=args.hybrid, rrf_k=args.rrf_k, vector_n=args.vector_n,
         bm25_n=args.bm25_n, vec_weight=args.vec_weight, bm25_weight=args.bm25_weight,
+        routes=args.routes or None,
         limit=args.limit,
     )
     print_summary(result["metrics"])
