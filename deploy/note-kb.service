@@ -1,0 +1,31 @@
+[Unit]
+Description=Note Knowledge Base (Streamlit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/note_knowledge_base
+EnvironmentFile=/root/note_knowledge_base/.env
+
+# 只监听 127.0.0.1，由 nginx 反代对外（见 nginx-note-kb.conf）
+ExecStart=/root/note_knowledge_base/venv/bin/streamlit run app.py \
+  --server.address=127.0.0.1 \
+  --server.port=8502 \
+  --server.headless=true \
+  --server.maxUploadSize=50 \
+  --server.enableCORS=false \
+  --server.enableXsrfProtection=false
+
+Restart=always
+RestartSec=5
+
+# 防止单个进程拖垮 2G 小机器；被 OOM 杀掉会自动重启
+MemoryMax=1600M
+
+StandardOutput=append:/root/note_knowledge_base/logs/systemd.log
+StandardError=append:/root/note_knowledge_base/logs/systemd.log
+
+[Install]
+WantedBy=multi-user.target

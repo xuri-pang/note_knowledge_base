@@ -1,0 +1,36 @@
+[Unit]
+Description=Note Knowledge Base (FastAPI + uvicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/note_knowledge_base
+EnvironmentFile=/root/note_knowledge_base/.env
+
+# 只监听 127.0.0.1，由 nginx 反代对外（见 nginx-note-kb.conf）
+#
+# --workers 1 是硬要求，不能改大：
+#   多轮会话的 checkpointer 是 InMemorySaver，存在进程内存里。
+#   开多个 worker 后，同一个 thread_id 的请求可能落到不同进程，
+#   历史直接断掉，表现为「追问时模型不记得上一句」。
+#   要扩到多 worker，必须先把 checkpointer 换成 SQLiteSaver。
+ExecStart=/root/note_knowledge_base/venv/bin/uvicorn api.main:app \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --workers 1 \
+  --proxy-headers \
+  --forwarded-allow-ips 127.0.0.1
+
+Restart=always
+RestartSec=5
+
+# 防止单个进程拖垮 2G 小机器；被 OOM 杀掉会自动重启
+MemoryMax=1600M
+
+StandardOutput=append:/root/note_knowledge_base/logs/systemd.log
+StandardError=append:/root/note_knowledge_base/logs/systemd.log
+
+[Install]
+WantedBy=multi-user.target
