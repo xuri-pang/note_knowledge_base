@@ -90,7 +90,7 @@ def evaluate(
     hybrid: bool = False,
     rrf_k: int = 60,
     vector_n: int = 20,
-    bm25_n: int = 20,
+    bm25_n: int = 5,
     vec_weight: float = 1.0,
     bm25_weight: float = 1.0,
     routes: str | None = None,
@@ -156,7 +156,7 @@ def evaluate(
         if hybrid:
             hybrid_hits = hybrid_retriever.search(
                 query, k=k, vector_top_n=vector_n, bm25_top_n=bm25_n, rrf_k=rrf_k,
-                routes=route_list,
+                routes=route_list, vec_weight=vec_weight, bm25_weight=bm25_weight,
             )
             docs = [d for d, _ in hybrid_hits]
         else:
@@ -302,7 +302,7 @@ def main():
     )
     parser.add_argument("--rrf-k", type=int, default=60, help="RRF 融合常数，默认 60")
     parser.add_argument("--vector-n", type=int, default=20, help="混合检索向量路候选数，默认 20")
-    parser.add_argument("--bm25-n", type=int, default=20, help="混合检索 BM25 路候选数，默认 20")
+    parser.add_argument("--bm25-n", type=int, default=5, help="混合检索 BM25 路候选数，默认 5（与线上 config 一致）")
     parser.add_argument("--vec-weight", type=float, default=1.0, help="混合检索向量路 RRF 权重，默认 1.0")
     parser.add_argument("--bm25-weight", type=float, default=1.0, help="混合检索 BM25 路 RRF 权重，默认 1.0")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 题（冒烟用），0=全部")
