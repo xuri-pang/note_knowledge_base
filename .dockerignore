@@ -1,0 +1,29 @@
+# 构建上下文裁剪：这些内容不进镜像，否则镜像会膨胀到几 GB
+.git
+.gitignore
+.gitattributes
+.idea
+.vscode
+.venv
+venv
+venv1
+env
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.ruff_cache
+
+# 运行时数据一律靠 volume 挂载，不打进镜像
+chroma_db
+docker_data
+upload_tmp
+logs
+note_catalog.md
+eval/results
+*.log
+
+# 密钥绝不进镜像
+.env
+.env.*
+!.env.example

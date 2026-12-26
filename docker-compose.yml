@@ -1,0 +1,42 @@
+# Docker Compose：只编排 API 一个服务，nginx 继续用宿主机上已有的那份。
+# 数据目录全部指向 docker_data/，与 systemd 版使用的 chroma_db/ 物理隔离——
+# Chroma 是嵌入式 PersistentClient，两个进程同时写同一份索引会损坏。
+
+services:
+  note-kb-api:
+    build: .
+    image: note-kb-api:1.0.0
+    container_name: note-kb-api
+    restart: unless-stopped
+    user: "1000:1000"
+
+    # 密钥注入：优先读 .env（不进镜像、不进 git）。
+    # 若服务器上密钥配在系统环境变量里，把下面 env_file 两行换成：
+    #   environment:
+    #     DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+    env_file:
+      - .env
+
+    environment:
+      TZ: Asia/Shanghai
+      # 混合检索开关：这里显式声明，方便改一个值就生效，不用改代码
+      USE_HYBRID: "0"
+
+    # 宿主机 8000 已被 systemd 版占用，这里错开到 8001
+    ports:
+      - "127.0.0.1:8001:8000"
+
+    volumes:
+      # 四个运行时路径，缺一个就会出问题：
+      # chroma_db 不挂 -> 容器重建后库空；upload_tmp 不挂 -> 上传原文件丢；
+      # note_catalog.md 不挂 -> 全局目录每次重建；logs 不挂 -> 历史日志查不到
+      - ./docker_data/chroma_db:/app/chroma_db
+      - ./docker_data/upload_tmp:/app/upload_tmp
+      - ./docker_data/logs:/app/logs
+      - ./docker_data/note_catalog.md:/app/note_catalog.md
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

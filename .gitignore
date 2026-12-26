@@ -32,6 +32,8 @@ env/
 # ---------- 运行时产物（本地数据，不入库） ----------
 chroma_db/
 data/
+# Docker 部署专用数据目录（与 systemd 版隔离，同样不入库）
+docker_data/
 upload_tmp/
 note_catalog.md
 logs/
