@@ -11,12 +11,12 @@
 | 维度 | 现状 |
 | --- | --- |
 | 已实现 | 上传解析 → AI 抽取分类/标签/目录 → 分类筛选检索 → 多轮 RAG 问答（带来源、低相关度拒答）→ 笔记管理（查看切分 / 删除 / 增量更新） |
-| 数据规模 | 单用户、本地 Chroma；当前 **52 篇笔记 / 226 个 chunk**（cosine 距离，2026-12-24 核对） |
+| 数据规模 | 单用户、本地 Chroma；当前 **52 篇笔记 / 226 个 chunk**（cosine 距离，2026-12-26 核对） |
 | 数据管理 | 内容指纹（md5）判重：同名同内容跳过，内容有变更则覆盖旧版本；删除时同步清理向量库 / 全局目录 / 原始文件，并写入审计日志 |
 | 编排 | LangGraph 6 节点有状态图：改写 → 检索 → 评分 →（生成 / 重试 / 拒答），checkpointer 按 `thread_id` 管多轮 |
 | 切分 | 三级：按 `一.` / `一、` 切节（允许行首缩进）→ 节内按「段落 → 句末标点 → 换行 → 逗号」降级装块（550/80）→ **节内合并修复**（短块左吞右、装不下独立并记日志、拼接剥 overlap、表格/代码块不参与合并），块 metadata 带 `section_title` / `chunk_index` |
-| 混合检索 | 已实现 **五路 RRF 融合**（向量 / BM25 / 节标题 / 文件名 / 字符 bigram，`core/hybrid_retriever.py`，k=60，候选数按各路精度分配 20/5/5/5/3，权重可配）；四路（不含向量）离线 80 题 Hit@1 由 41.2% 提升到 68.8%，见 `eval/report_5routes.md`；默认关闭，`.env` 设 `USE_HYBRID=1` 开启，评测用 `--hybrid --routes` |
-| 评估 | 自建 **80 题评测集**（72 库内 + 8 库外拒答，覆盖全部笔记、5 类题型），检索侧 Hit@K/MRR 与生成侧引用/拒答率自动评测；生成侧最新混合 RRF（grade 修复后）Hit@1 76.4% / Hit@3 98.6% / Hit@K **100.0%**、MRR 0.869，库外拒答 100%、引用精确率 100%（详见 `eval/report.md`、`eval/report_generation.md`；五路消融见 `eval/report_5routes.md`） |
+| 混合检索 | 已实现 **五路 RRF 融合**（向量 / BM25 / 节标题 / 文件名 / 字符 bigram，`core/hybrid_retriever.py`，k=60，候选数按各路精度分配 20/5/5/5/3，权重 1.0/1.0/0.5/0.5/0.3 且可配）；同一 80 题集**纯向量 vs 五路**对照：Hit@1 **67.5% → 71.2%**、Hit@3 **77.5% → 86.2%**、Hit@4 **80.0% → 86.2%**、MRR **0.725 → 0.775**（参数与线上默认一致：bm25 候选 5、权重已进融合层；明细见 `eval/report.md`）；默认关闭，`.env` 设 `USE_HYBRID=1` 开启 |
+| 评估 | 自建 **80 题评测集**（72 库内 + 8 库外拒答，覆盖全部笔记、5 类题型），检索侧 Hit@K/MRR 与生成侧引用/拒答率自动评测；生成侧混合 RRF（grade 修复后）Hit@1 76.4% / Hit@3 98.6% / Hit@K **100.0%**、MRR 0.869，库外拒答 100%、引用精确率 100%（详见 `eval/report.md`、`eval/report_generation.md`；五路消融见 `eval/report_5routes.md`） |
 
 > 以上指标均来自 `eval/` 离线评测（rules 裁判，非线上监控），口径与逐题明细见评测报告；项目仍在校准阶段，没有拿未经验证的数字充门面。
 
@@ -27,7 +27,7 @@
 ```mermaid
 flowchart LR
     subgraph 入库
-        A[上传 txt/md/pdf] --> B[解析 + 切分<br/>RecursiveCharacterTextSplitter]
+        A[上传 txt/md/pdf] --> B[解析 + 三级切分<br/>按 一./一、 切节<br/>节内递归装块 550/80<br/>节内合并修复]
         B --> C[LLM 抽取<br/>分类 / 标签 / 目录]
         C --> D[(Chroma<br/>向量 + metadata)]
         C --> E[note_catalog.md<br/>全局目录]
@@ -133,6 +133,26 @@ uvicorn api.main:app --port 8000  # 接口入口
 
 **线上部署**：云服务器上以 **Streamlit 单进程**方式运行。两个入口不能同时跑——共用同一个 `chroma_db`（SQLite）会 `database is locked`。`deploy/` 下备有 systemd 单元与 nginx 反代配置，切到 FastAPI 后必须保持 `--workers 1`（会话 checkpointer 在进程内存，多 worker 会让同一 `thread_id` 落到不同进程），步骤见 `deploy/README-deploy.md`。
 
+**可选：Docker 方式启动接口层**
+
+```bash
+# 1. 准备隔离的数据目录：容器版不与 systemd 版共用 chroma_db，
+#    避免两边同时写同一个 SQLite 索引；uid=1000 必须与镜像内的非 root 用户对齐，
+#    否则 Chroma 的 HNSW 文件写不进去，表现为能启动但 /health 返回 0 篇
+mkdir -p docker_data/chroma_db docker_data/upload_tmp docker_data/logs
+cp -r chroma_db/. docker_data/chroma_db/
+[ -f note_catalog.md ] && cp note_catalog.md docker_data/note_catalog.md || touch docker_data/note_catalog.md
+chown -R 1000:1000 docker_data
+
+# 2. 构建并启动（宿主机 8001 → 容器 8000，避开 systemd 版占用的 8000）
+docker compose up -d --build
+
+# 3. 验证
+curl -s http://127.0.0.1:8001/health
+```
+
+镜像只承载 FastAPI 接口层（Streamlit 仍用 systemd），依赖层与代码层分开以便增量构建，非 root 运行并带 `HEALTHCHECK`，`--workers 1` 是硬要求。**注意：本方案配置已就位，但尚未在容器环境完成 build 验证**，`/health` 返回真实篇数/块数才算通过。
+
 **可选：开启混合检索（BM25 + 向量 RRF）**
 
 在 `.env` 中加一行 `USE_HYBRID=1` 后重启；默认 `0` 走纯向量。RRF 只决定喂给生成节点的块顺序，grade 拒答阈值仍使用向量余弦距离，二者解耦。命令行评测可直接加 `--hybrid`（见 `eval/run_eval_generation.py --help`）。
@@ -148,6 +168,7 @@ uvicorn api.main:app --port 8000  # 接口入口
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/health` | 健康检查 + 库规模 |
+| GET | `/` | 内嵌操作页（上传 / 检索 / 流式问答 / 管理） |
 | GET | `/documents` | 列出笔记（支持 `keyword` 筛选） |
 | GET | `/documents/{file_name}` | 查看某篇的切分结果 |
 | POST | `/documents` | 上传笔记（新建 / 内容变更则覆盖） |
@@ -206,8 +227,12 @@ note_knowledge_base/
 │   └── results/               # 逐题 JSON 与运行日志（本地生成，不入库）
 ├── scripts/
 │   └── normalize_metadata.py  # 元数据归一化 / 分类收敛工具（一次性治理脚本）
+├── Dockerfile              # 接口层的容器镜像（非 root、依赖分层、带 HEALTHCHECK）
+├── docker-compose.yml      # 单服务编排，数据目录挂 volume，端口 8001
+├── .dockerignore
 ├── requirements.txt
 ├── .env.example
+├── docker_data/            # 容器版专用数据目录（与 systemd 版隔离，不入库）
 ├── chroma_db/              # 向量库（本地生成，不入库）
 ├── upload_tmp/             # 上传落地文件（不入库）
 ├── logs/                   # 运行与审计日志 logs/app.log（不入库）
@@ -231,8 +256,8 @@ note_knowledge_base/
 
 - [x] 黄金测试集 + Hit Rate@k / MRR / 引用准确率：80 题（72 库内 + 8 库外拒答，5 类题型），检索侧 `run_eval.py`、生成侧 `run_eval_generation.py`
 - [x] 块级评估：Chunk@k / CtxPrecision@4 / 术语覆盖（`eval/run_eval_chunk.py`）
-- [x] 向量 + BM25 混合召回（RRF 融合）：`core/hybrid_retriever.py`，jieba 分词 + BM25Okapi + RRF（k=60 等权），已完成检索侧 6 组与生成侧 A/B；默认关闭，`USE_HYBRID=1` 开启
-- [ ] `gte-rerank-v2` 重排 + 按来源文件去重（解决等权 RRF 下 Hit@1 下降，待选型/计费决策）
+- [x] 向量 + BM25 混合召回（RRF 融合）：`core/hybrid_retriever.py`，jieba 分词 + BM25Okapi + RRF（k=60，**按路精度分配候选数与权重**：向量 1.0/20 条、BM25 1.0/5 条、节标题 0.5/5 条、文件名 0.5/5 条、字符 bigram 0.3/3 条），已完成检索侧 6 组与生成侧 A/B；默认关闭，`USE_HYBRID=1` 开启
+- [ ] `gte-rerank-v2` 重排 + 按来源文件去重（解决低精度路在 RRF 里靠候选数抢头部的问题，待选型/计费决策）
 - [x] 按笔记结构切分（`一.` / `一、` 切节 → 节内按段落 / 句末标点降级），跨主题块 41% → 6%
 - [x] 合并规则闭环：节内合并、550 硬上限、装不下独立并记日志、剥重复 overlap、表格/代码块隔离；不再有跨节拼接与超限块
 - [x] 分类收敛：入库时给定 11 类白名单（`core/config.py: ALLOWED_CATEGORIES`）+ 入库校验，避免近义分类膨胀
@@ -252,7 +277,7 @@ note_knowledge_base/
 - [ ] 引用角标可回跳原文 chunk
 - [x] FastAPI 接口层（REST + SSE 流式），`api/main.py`
 - [ ] 线上切到 FastAPI（当前云服务器上跑的是 Streamlit 版）
-- [ ] Docker 容器化
+- [ ] Docker 容器化（`Dockerfile` / `docker-compose.yml` 已提供，数据经 volume 隔离；**尚未在容器环境完成 build 验证**）
 
 ---
 
@@ -264,7 +289,7 @@ note_knowledge_base/
 - 评测集为自建 80 题、rules 裁判（文件名命中 + 引用正则 + 拒答 marker），能客观衡量检索/引用/拒答，但不评判答案语义忠实度，样本规模有限，结论需结合逐题明细
 - 阈值 0.6 对部分口语化查询偏严（如 #49 距离 0.6281 临界误拒），库外 #44（0.64）正确拒答，区分度仍需数据驱动扫参或 rerank
 - `add_documents` 未显式传 `batch_size`，chunk 数量大时可能触发 embedding 单批上限
-- JSON 抽取失败无重试与降级，会中断整次上传
+- 入库时的 JSON 抽取有两层防护：**字段缺失/类型错误**已兜底（`tags` 给成字符串、缺 `toc`、整体不是 dict 都会收敛成空值，上传照常完成）；但**模型完全没返回 JSON** 时会抛 `ValueError` 中断本次上传，且文件已落盘
 - 尚无自动化测试与 CI
 
 以上均在 Roadmap 中，不隐藏。
@@ -275,4 +300,4 @@ note_knowledge_base/
 
 `Python 3.13` · `FastAPI` · `Streamlit` · `LangChain` · `LangGraph` · `Chroma` · `DashScope（qwen-plus / text-embedding-v2）` · `BM25（rank_bm25 + jieba）` · `pypdf` · `python-dotenv`
 
-> 已引入：`FastAPI` + `Uvicorn`（`api/`，提供 REST 与 SSE）；未引入：`Docker`（容器化部署，见 Roadmap P2）。
+> 已引入：`FastAPI` + `Uvicorn`（`api/`，提供 REST 与 SSE）；`Docker` 已提供 `Dockerfile` + `docker-compose.yml`，但容器环境尚未完成 build 验证（见 Roadmap P2）。
