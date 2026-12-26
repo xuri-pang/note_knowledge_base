@@ -28,6 +28,21 @@ def file_md5(raw: bytes) -> str:
     return hashlib.md5(raw).hexdigest()
 
 
+def _refresh_hybrid_index() -> None:
+    """通知混合检索器重建本地索引。
+
+    放在函数内部导入：note_manager → hybrid_retriever 是一条只在上层用得到的
+    依赖链（会牵出 jieba / rank_bm25），没必要让所有导入方都跟着付这份成本。
+    检索器还没被构建过时 invalidate 直接返回 False，不会白跑一遍分词。
+    """
+    try:
+        from core.hybrid_retriever import invalidate_hybrid_index
+
+        invalidate_hybrid_index()
+    except Exception as e:  # 索引刷新失败不能影响入库本身
+        logger.warning("混合检索索引刷新失败（不影响入库）：%s", e)
+
+
 def ingest_file(file_name: str, raw: bytes) -> tuple[str, dict]:
     """把一个文件写进知识库，返回 (动作, AI 标注信息)。
 
@@ -77,6 +92,10 @@ def ingest_file(file_name: str, raw: bytes) -> tuple[str, dict]:
     # 4. 库写成功了才动目录；append 内部会先删同名旧条目，天然幂等
     append_to_global_catalog(file_name, info)
 
+    # 5. 混合检索的四路本地索引不随 Chroma 自动更新，必须显式失效，
+    #    否则「刚入库的笔记，向量路查得到、BM25/节标题/文件名/bigram 查不到」
+    _refresh_hybrid_index()
+
     logger.info(
         "%s笔记 %s：%d 个片段，分类=%s",
         "新建" if action == "created" else "更新",
@@ -100,6 +119,9 @@ def delete_note(file_name: str) -> dict:
     if tmp_path.exists():
         tmp_path.unlink()
         file_removed = True
+
+    # 删完同样要让四路索引失效，否则被删的块还能被 BM25 等路召回来
+    _refresh_hybrid_index()
 
     logger.info(
         "删除笔记 %s：库内 %d 块｜目录%s｜原始文件%s",

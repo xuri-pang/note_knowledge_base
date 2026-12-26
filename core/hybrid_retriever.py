@@ -48,7 +48,7 @@ from dataclasses import dataclass, field
 
 from langchain_core.documents import Document
 
-from core.vector_service import VectorStoreService, get_vector_store
+from core.vector_service import VectorStoreService, get_vector_store, _tag_matches
 
 logger = logging.getLogger("note_kb.hybrid")
 
@@ -60,6 +60,17 @@ try:  # pragma: no cover - 依赖存在性分支
     _HAS_JIEBA = True
 except ImportError:  # pragma: no cover
     _HAS_JIEBA = False
+
+# BM25 依赖：缺失时只关掉 bm25 这一路，其余四路照常工作。
+# 早期版本这里是裸 import，环境里没装 rank_bm25 时 USE_HYBRID=1 会让
+# 每个请求都在 _build() 里抛 ModuleNotFoundError，整条问答链直接不可用。
+try:  # pragma: no cover - 依赖存在性分支
+    from rank_bm25 import BM25Okapi
+
+    _HAS_BM25 = True
+except ImportError:  # pragma: no cover
+    BM25Okapi = None
+    _HAS_BM25 = False
 
 _EN_NUM_RE = re.compile(r"[a-z0-9_]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -220,14 +231,20 @@ class HybridRetriever:
         ]
         self._doc_bigrams = [char_bigrams(d or "") for d in self.docs]
 
-        from rank_bm25 import BM25Okapi
-
-        # BM25 需要保留重复词项与顺序，用 list 而不是 set
-        corpus_tokens = [tokenize(d or "") for d in self.docs]
-        self.bm25 = BM25Okapi(corpus_tokens)
+        if not _HAS_BM25:
+            self.bm25 = None
+            logger.warning(
+                "rank_bm25 未安装，bm25 路已禁用（其余路正常工作）。"
+                "需要完整五路请执行：pip install rank_bm25==0.2.2"
+            )
+        else:
+            # BM25 需要保留重复词项与顺序，用 list 而不是 set
+            corpus_tokens = [tokenize(d or "") for d in self.docs]
+            self.bm25 = BM25Okapi(corpus_tokens)
         logger.info(
-            "多路索引构建完成：%d 个 chunk，路数=%d（%s），jieba=%s",
-            len(self.docs), len(self.routes), ",".join(self.routes), _HAS_JIEBA,
+            "多路索引构建完成：%d 个 chunk，路数=%d（%s），jieba=%s，bm25=%s",
+            len(self.docs), len(self.routes), ",".join(self.routes),
+            _HAS_JIEBA, self.bm25 is not None,
         )
 
     def rebuild(self) -> None:
@@ -242,15 +259,14 @@ class HybridRetriever:
 
     @staticmethod
     def _match_filter(meta: dict | None, category: str | None, tags: str | None) -> bool:
-        """与 VectorStoreService.get_retriever 的过滤语义保持一致：
-        ai_category 精确匹配；ai_tags 做子串包含（对应 Chroma $contains）。
+        """与 VectorStoreService 的过滤语义保持一致：
+        ai_category 精确匹配；ai_tags 做子串包含（复用向量库那边的 _tag_matches，
+        避免两处各写一份、日后改一处漏一处）。
         """
         meta = meta or {}
         if category and str(meta.get("ai_category", "")).strip() != category.strip():
             return False
-        if tags and tags.strip() not in str(meta.get("ai_tags", "")):
-            return False
-        return True
+        return _tag_matches(meta, tags)
 
     def _allows(self, idx: int, category: str | None, tags: str | None) -> bool:
         return self._match_filter(self.metas[idx], category, tags)
@@ -575,3 +591,22 @@ def get_hybrid_retriever(
             kwargs["weights"] = weights
         _hybrid_instance = HybridRetriever(vector_store=vector_store, **kwargs)
     return _hybrid_instance
+
+
+def invalidate_hybrid_index() -> bool:
+    """笔记增删后调用：让已存在的检索器重建四路本地索引。
+
+    为什么必须显式调用：四路（BM25 / 节标题 / 文件名 / bigram）的索引是
+    在 `_build()` 里一次性从 Chroma 全量读进内存的，不随入库自动更新。
+    早期版本写了 `rebuild()` 却没有任何调用点，导致「刚上传的笔记，向量路
+    查得到、另外四路查不到」。
+
+    只在检索器已经构建过时才重建：没建过说明进程还没用过混合检索，
+    等首次使用时会自然从最新数据构建，这里不必提前付一份分词开销。
+    返回是否真的重建了。
+    """
+    if _hybrid_instance is None:
+        return False
+    _hybrid_instance.rebuild()
+    logger.info("混合检索索引已随笔记变更重建")
+    return True

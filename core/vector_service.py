@@ -1,7 +1,29 @@
 from langchain_chroma import Chroma
 from langchain_community.embeddings import DashScopeEmbeddings
 from langchain_core.documents import Document
+from langchain_core.runnables import RunnableLambda
 from core.config import DASHSCOPE_API_KEY, EMBED_MODEL, PERSIST_DIR
+
+
+def _tag_matches(meta: dict | None, tags: str | None) -> bool:
+    """标签筛选的唯一判据：ai_tags 是逗号拼接的字符串，做子串包含。
+
+    为什么不用 Chroma 的 where：Chroma 只支持 $eq/$ne/$gt/$gte/$lt/$lte/
+    $in/$nin/$and/$or，**没有 $contains**。早期版本传 {"$contains": ...}
+    不会报错，只会静默返回 0 条，表现为「加了标签就查不到任何东西」。
+    这里统一成 Python 侧子串匹配，与 HybridRetriever._match_filter 语义一致。
+    """
+    tag = (tags or "").strip()
+    if not tag:
+        return True
+    return tag in str((meta or {}).get("ai_tags") or "")
+
+
+def _category_filter(category: str | None) -> dict | None:
+    """分类走 Chroma 原生精确匹配（ai_category 是单值字段）。"""
+    if category and category.strip():
+        return {"ai_category": category.strip()}
+    return None
 
 # metadata 字段约定（三层标注第一层）：
 #   原文相关：source_type=original / origin_file / origin_path / ingest_time
@@ -69,29 +91,33 @@ class VectorStoreService:
         return removed
 
     def get_retriever(self, category: str = None, tags: str = None, k: int = 4):
-        """支持分类、标签筛选的检索器（筛选字段为 AI 标注字段）"""
-        filter_dict = {}
-        if category and category.strip():
-            filter_dict["ai_category"] = category.strip()
-        if tags and tags.strip():
-            filter_dict["ai_tags"] = {"$contains": tags.strip()}
-        if filter_dict:
-            return self.vectorstore.as_retriever(search_kwargs={"k": k, "filter": filter_dict})
-        return self.vectorstore.as_retriever(search_kwargs={"k": k})
+        """支持分类、标签筛选的检索器（筛选字段为 AI 标注字段）。
+
+        返回的是 Runnable（只有 .invoke(query) 一个约定），可以继续参与
+        `prompt | retriever | parser` 的管道写法，与 LangChain 原生 retriever 等价。
+        之所以不再用 as_retriever：Chroma 没有 $contains，标签只能取回后在
+        Python 侧过滤，原生 retriever 做不到这一点。
+        """
+        def _retrieve(query: str) -> list[Document]:
+            return [doc for doc, _ in self.search_with_score(query, k=k, category=category, tags=tags)]
+
+        return RunnableLambda(_retrieve)
 
     def search_with_score(self, query: str, k: int = 4, category: str = None, tags: str = None):
         """直接检索并返回 [(Document, 距离)]，距离越小越相关。
 
         用于检索页直接展示结果，不经过大模型，避免模型把推理过程写给用户看。
+        标签筛选在 Python 侧做，所以带 tags 时先按分类多取一些候选再过滤。
         """
-        filter_dict = {}
-        if category and category.strip():
-            filter_dict["ai_category"] = category.strip()
-        if tags and tags.strip():
-            filter_dict["ai_tags"] = {"$contains": tags.strip()}
-        return self.vectorstore.similarity_search_with_score(
-            query, k=k, filter=filter_dict or None
-        )
+        flt = _category_filter(category)
+
+        if not (tags and tags.strip()):
+            return self.vectorstore.similarity_search_with_score(query, k=k, filter=flt)
+
+        # 标签过滤会丢掉一部分候选，先放大召回量，避免过滤后不足 k 条
+        fetch_k = max(k * 5, 20)
+        hits = self.vectorstore.similarity_search_with_score(query, k=fetch_k, filter=flt)
+        return [(doc, score) for doc, score in hits if _tag_matches(doc.metadata, tags)][:k]
 
     def get_all_categories(self):
         """获取全部 AI 标注分类，给前端下拉框使用"""

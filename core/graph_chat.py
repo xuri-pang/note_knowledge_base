@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import logging
 import operator
 import sys
 from typing import Annotated, Literal, TypedDict
@@ -34,6 +35,20 @@ from core.net_guard import FRIENDLY_TIP, NET_ERRORS, LLMCallError
 from core.vector_service import get_vector_store
 
 MAX_RETRY = 1  # 最多放宽重试几次，防止死循环
+
+# 无向量路可判分的警告只打一次：每个请求都刷一遍会把日志淹掉
+_NO_VECTOR_WARNED = False
+
+
+def _warn_no_vector_route() -> None:
+    global _NO_VECTOR_WARNED
+    if not _NO_VECTOR_WARNED:
+        _NO_VECTOR_WARNED = True
+        logging.getLogger("note_kb.graph").warning(
+            "当前检索路不含 vector（USE_ROUTES=%s），没有余弦距离可判阈值，"
+            "grade 退化为「有召回即放行」。若需拒答能力，请保留 vector 路。",
+            ",".join(config.MULTI_ROUTES),
+        )
 
 
 # ---------------------------------------------------------------- 流式模型
@@ -162,19 +177,26 @@ def grade_node(state: ChatState) -> dict:
     """评分：目前用向量余弦距离阈值，将来换成 gte-rerank-v2 打分只需要改这一个函数。
 
     混合检索下 hits 第二项可能为 None（仅 BM25 召回、无向量距离的块），
-    这里只对有向量距离的块取最小值；若一个向量距离都没有则判不相关。
+    这里只对有向量距离的块取最小值。
     """
     hits = state.get("hits") or []
     # 混合检索优先用向量路全局 top1 距离（RRF 重排后的 top-k 内 min 会漂移）；
     # 纯向量路径没有该字段，退化为从 hits 距离取 min（二者等价）。
     vec_best = state.get("vec_best_distance")
     if vec_best is not None:
-        best = float(vec_best)
-    else:
-        distances = [float(score) for _, score in hits if score is not None]
-        if not distances:
+        return {"best_distance": float(vec_best),
+                "relevant": float(vec_best) <= RETRIEVAL_THRESHOLD}
+
+    distances = [float(score) for _, score in hits if score is not None]
+    if not distances:
+        if not hits:
             return {"best_distance": 9.9, "relevant": False}
-        best = min(distances)
+        # 走到这里说明配置里没启向量路（USE_ROUTES 不含 vector），
+        # 所有块都没有余弦距离。若照旧拒答，这类消融配置会 100% 拒答、
+        # 完全不可用；改为「有召回即放行」，由生成侧的提示词兜住无关内容。
+        _warn_no_vector_route()
+        return {"best_distance": 9.9, "relevant": True}
+    best = min(distances)
     return {"best_distance": float(best), "relevant": best <= RETRIEVAL_THRESHOLD}
 
 
