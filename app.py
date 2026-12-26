@@ -268,6 +268,11 @@ with tab_qa:
             "question": question,
             "history_text": hist_str,
             "messages": [],
+            # 必须显式归零：rewrite_node 里写的是 state.get("retry", 0)，
+            # 带 checkpointer 的图会把上一轮最终状态合并进来，
+            # 不传就会继承「上一轮已经重试过」的计数，
+            # 导致本轮 route_after_grade 直接判 refuse、跳过重试。
+            "retry": 0,
         }
 
         with st.chat_message("assistant"):

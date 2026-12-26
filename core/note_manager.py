@@ -9,6 +9,7 @@
 """
 import hashlib
 from datetime import datetime
+from pathlib import Path
 
 from core.chains import (
     append_to_global_catalog,
@@ -21,6 +22,19 @@ from core.document_loader import load_document
 from core.vector_service import get_vector_store
 
 logger = get_logger("note_manager")
+
+
+def safe_file_name(file_name: str) -> str:
+    """只保留文件名本身，挡掉路径穿越。
+
+    上传接口拿到的 file_name 来自请求方，可能是 "../../etc/passwd" 或
+    "sub/../../x.txt"。直接拼 UPLOAD_TMP / file_name 会写到项目目录外，
+    所以统一取 basename 并拒绝空值 / "." / ".."。
+    """
+    name = Path(str(file_name).replace("\\", "/")).name.strip()
+    if not name or name in (".", ".."):
+        raise ValueError(f"非法文件名：{file_name!r}")
+    return name
 
 
 def file_md5(raw: bytes) -> str:
@@ -48,6 +62,7 @@ def ingest_file(file_name: str, raw: bytes) -> tuple[str, dict]:
 
     动作："created" 新建，"updated" 覆盖了旧版本。
     """
+    file_name = safe_file_name(file_name)
     vs = get_vector_store()
     md5 = file_md5(raw)
 
@@ -109,6 +124,7 @@ def delete_note(file_name: str) -> dict:
 
     返回每处实际清理到的内容，方便界面如实告知用户。
     """
+    file_name = safe_file_name(file_name)
     vs = get_vector_store()
 
     removed_chunks = vs.delete_by_file(file_name)

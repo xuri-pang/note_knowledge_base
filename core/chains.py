@@ -39,9 +39,62 @@ catalog_extract_prompt = ChatPromptTemplate.from_messages([
 def parse_json_output(text: str) -> dict:
     start = text.find("{")
     end = text.rfind("}") + 1
+    if start < 0 or end <= start:
+        raise ValueError(f"模型未返回可解析的 JSON：{text[:200]!r}")
     return json.loads(text[start:end])
 
-catalog_chain = catalog_extract_prompt | llm | StrOutputParser() | RunnableLambda(parse_json_output)
+
+def normalize_catalog_payload(raw) -> dict:
+    """把模型输出收敛成固定 schema：{category: str, tags: list[str], toc: str}。
+
+    为什么需要这一步：模型偶尔会返回缺字段、类型不对的 JSON，常见三种：
+      - tags 给成字符串 "RAG,向量检索"（而不是数组）；
+      - 少了 toc 字段；
+      - 整个返回不是 dict。
+
+    原来的代码直接把模型输出透传给 append_to_global_catalog，
+    那里写的是 res["toc"] / res["tags"] / res['category'] —— 少一个就是 KeyError，
+    而此刻文件已经落盘、块已经写进向量库，属于「脏数据 + 上传失败」的组合。
+
+    这里做兜底后，字段缺失只会退化成空值，上传照常完成，用户可以之后在笔记管理里补。
+    """
+    if not isinstance(raw, dict):
+        logger.warning("模型返回的不是 JSON 对象（%s），按缺省值处理", type(raw).__name__)
+        raw = {}
+
+    category = raw.get("category")
+    category = "" if category is None else str(category).strip()
+
+    tags = raw.get("tags")
+    if isinstance(tags, str):
+        # "RAG,向量检索" → ["RAG", "向量检索"]
+        tags = [t.strip() for t in re.split(r"[,，、;；\s]+", tags) if t.strip()]
+    elif isinstance(tags, (list, tuple)):
+        tags = [str(t).strip() for t in tags if str(t).strip()]
+    else:
+        if tags is not None:
+            logger.warning("tags 字段类型异常（%s），按空列表处理", type(tags).__name__)
+        tags = []
+    tags = tags[:8]
+
+    toc = raw.get("toc")
+    if isinstance(toc, (list, tuple)):
+        toc = "\n".join(str(t).strip() for t in toc if str(t).strip())
+    elif toc is None:
+        toc = ""
+    else:
+        toc = str(toc).strip()
+
+    return {"category": category, "tags": tags, "toc": toc}
+
+
+catalog_chain = (
+    catalog_extract_prompt
+    | llm
+    | StrOutputParser()
+    | RunnableLambda(parse_json_output)
+    | RunnableLambda(normalize_catalog_payload)
+)
 
 
 def normalize_category(raw: str, allowed: list[str]) -> tuple[str, bool]:

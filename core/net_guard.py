@@ -18,14 +18,18 @@ from typing import Any
 import requests
 from langchain_core.runnables import Runnable, RunnableLambda
 
-# 需要重试的「网络类」异常：DNS 解析失败、连接失败、超时、底层 OSError
+# 需要重试的「网络类」异常：DNS 解析失败、连接失败、超时。
+# 注意不要放裸 OSError：FileNotFoundError / PermissionError / IsADirectoryError
+# 都是它的子类，会把「本地文件问题」当成网络抖动重试 4 次（约 14 秒），
+# 最后抛出的还是「DNS 解析失败」提示，把真正的错误盖住了，反而更难排查。
+# 真正的连接类错误 ConnectionResetError / BrokenPipeError 是 ConnectionError 的子类，
+# 已经由下面的 ConnectionError 覆盖，不需要再写 OSError。
 NET_ERRORS = (
     socket.gaierror,
     requests.exceptions.ConnectionError,
     requests.exceptions.Timeout,
     ConnectionError,
     TimeoutError,
-    OSError,
 )
 
 FRIENDLY_TIP = (
